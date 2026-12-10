@@ -36,6 +36,13 @@ type CustomerPasswordResetDoc = {
   expiresAt: Date;
   createdAt: Date;
 };
+type CustomerSignInLinkDoc = {
+  _id?: unknown;
+  email: string;
+  tokenHash: string;
+  expiresAt: Date;
+  createdAt: Date;
+};
 export type ShopOrderStatus = OrderStatus;
 type ProductDoc = Omit<ProductRecord, "options"> & { options: string[] };
 type OrderDoc = OrderRecord & { items: OrderItemRecord[] };
@@ -77,6 +84,10 @@ async function collections() {
       db.collection("shop_products").createIndex({ id: 1 }, { unique: true }),
       db.collection("shop_orders").createIndex({ id: 1 }, { unique: true }),
       db.collection("shop_orders").createIndex({ orderNumber: 1 }, { unique: true }),
+      db.collection("shop_orders").createIndex(
+        { email: 1, createdAt: -1 },
+        { collation: { locale: "en", strength: 2 } },
+      ),
       db.collection("shop_products").createIndex({ isActive: 1, createdAt: -1 }),
       db.collection("shop_products").createIndex({ publicId: 1 }, { unique: true, sparse: true }),
       db.collection("shop_orders").createIndex({ createdAt: -1 }),
@@ -85,6 +96,9 @@ async function collections() {
       db.collection("customer_password_resets").createIndex({ email: 1 }, { unique: true }),
       db.collection("customer_password_resets").createIndex({ tokenHash: 1 }, { unique: true }),
       db.collection("customer_password_resets").createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+      db.collection("customer_sign_in_links").createIndex({ email: 1 }, { unique: true }),
+      db.collection("customer_sign_in_links").createIndex({ tokenHash: 1 }, { unique: true }),
+      db.collection("customer_sign_in_links").createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     ]).then(() => undefined).catch(error => { indexesPromise = undefined; throw error; });
   }
   await indexesPromise;
@@ -96,6 +110,7 @@ async function collections() {
     counters: db.collection<{ _id: string; value: number } & Document>("shop_counters"),
     customers: db.collection<CustomerAccountDoc & Document>("customer_accounts"),
     passwordResets: db.collection<CustomerPasswordResetDoc & Document>("customer_password_resets"),
+    signInLinks: db.collection<CustomerSignInLinkDoc & Document>("customer_sign_in_links"),
   };
 }
 async function nextId(counters: Collection<{ _id: string; value: number } & Document>, key: string, session?: ClientSession) {
@@ -215,10 +230,41 @@ export async function resetCustomerPassword(tokenHash: string, passwordHash: str
   );
   return result.matchedCount === 1;
 }
+export async function createCustomerSignInLink(email: string, tokenHash: string, expiresAt: Date) {
+  const { signInLinks } = await collections();
+  const normalizedEmail = email.trim().toLowerCase();
+  const now = new Date();
+  const cooldownBefore = new Date(now.getTime() - 60_000);
+  const update = await signInLinks.updateOne(
+    { email: normalizedEmail, createdAt: { $lte: cooldownBefore } },
+    { $set: { tokenHash, expiresAt, createdAt: now } },
+  );
+  if (update.modifiedCount === 1) return true;
+  try {
+    await signInLinks.insertOne({ email: normalizedEmail, tokenHash, expiresAt, createdAt: now });
+    return true;
+  } catch (error) {
+    if (error && typeof error === "object" && "code" in error && error.code === 11000) return false;
+    throw error;
+  }
+}
+export async function deleteCustomerSignInLink(email: string, tokenHash: string) {
+  const { signInLinks } = await collections();
+  await signInLinks.deleteOne({ email: email.trim().toLowerCase(), tokenHash });
+}
+export async function consumeCustomerSignInLink(tokenHash: string) {
+  const { customers, signInLinks } = await collections();
+  const link = await signInLinks.findOneAndDelete({ tokenHash, expiresAt: { $gt: new Date() } });
+  if (!link) return null;
+  const account = await customers.findOne({ email: link.email }, { projection: { email: 1 } });
+  return account?.email ?? null;
+}
 export async function listCustomerOrders(email: string) {
   const { orders, items, products } = await collections();
-  const escapedEmail = email.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const allOrders = await orders.find({ email: { $regex: `^${escapedEmail}$`, $options: "i" } }).sort({ createdAt: -1 }).toArray();
+  const allOrders = await orders.find({ email: email.trim() })
+    .collation({ locale: "en", strength: 2 })
+    .sort({ createdAt: -1 })
+    .toArray();
   if (allOrders.length === 0) return [];
   const allItems = await items.find({ orderId: { $in: allOrders.map(order => order.id) } }).toArray();
   const productIds = allItems.flatMap(item => item.productId === null ? [] : [item.productId]);

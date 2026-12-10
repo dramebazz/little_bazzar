@@ -30,9 +30,9 @@ Product photos are compressed and stored with the product document. The admin fo
 
 For MySQL deployments, apply the schema changes with `pnpm db:migrate` after setting `DATABASE_URL`.
 
-### Customer password recovery
+### Customer email links
 
-Password reset links are sent through Gmail SMTP; no paid email provider is required. Use a personal Gmail account with 2-Step Verification enabled and create an [App Password](https://support.google.com/accounts/answer/185833). Add these server-only variables to Vercel Production (and Preview if used):
+Password reset and passwordless sign-in links are sent through Gmail SMTP; no paid email provider is required. Use a personal Gmail account with 2-Step Verification enabled and create an [App Password](https://support.google.com/accounts/answer/185833). Add these server-only variables to Vercel Production (and Preview if used):
 
 | Variable | What to enter |
 | --- | --- |
@@ -40,7 +40,7 @@ Password reset links are sent through Gmail SMTP; no paid email provider is requ
 | `GMAIL_APP_PASSWORD` | The Google App Password, not your normal Gmail password. |
 | `PUBLIC_APP_URL` | The deployed site origin, such as `https://your-store.vercel.app`. |
 
-Reset links expire after 30 minutes and can only be used once. Never put secrets in source files or prefix them with `VITE_`.
+Reset links expire after 30 minutes; sign-in links expire after 15 minutes. Both can only be used once, and sign-in link requests are rate-limited per email address. Never put secrets in source files or prefix them with `VITE_`.
 
 The optional map and auxiliary-service variables are documented in `.env.example`. Email/password sign-in does not require third-party identity credentials.
 

@@ -4,17 +4,26 @@ import { z } from "zod";
 import { CUSTOMER_COOKIE_NAME, CUSTOMER_SESSION_MS } from "../shared/const.js";
 import { getSessionCookieOptions } from "./_core/cookies.js";
 import { createCustomerSession, hashCustomerSecret, normalizeCustomerEmail, validateCustomerPassword, verifyCustomerSecret } from "./_core/customerAuth.js";
-import { assertPasswordResetEmailConfigured, sendCustomerPasswordReset } from "./_core/customerEmail.js";
+import { assertPasswordResetEmailConfigured, sendCustomerPasswordReset, sendCustomerSignInLink } from "./_core/customerEmail.js";
 import { publicProcedure, router } from "./_core/trpc.js";
 import * as shopDb from "./shopDb.js";
 
 const credentials = z.object({ email: z.string().trim().email().max(320), password: z.string().min(1).max(128) });
 const PASSWORD_RESET_TTL_MS = 30 * 60_000;
+const SIGN_IN_LINK_TTL_MS = 15 * 60_000;
 export const customerRouter = router({
   me: publicProcedure.query(async ({ ctx }) => {
     if (!ctx.customer) return null;
     const account = await shopDb.findCustomer(ctx.customer.email);
     return account ? { email: account.email, name: account.name } : null;
+  }),
+  dashboard: publicProcedure.query(async ({ ctx }) => {
+    if (!ctx.customer) return null;
+    const [account, orders] = await Promise.all([
+      shopDb.findCustomer(ctx.customer.email),
+      shopDb.listCustomerOrders(ctx.customer.email),
+    ]);
+    return account ? { email: account.email, name: account.name, orders } : null;
   }),
   register: publicProcedure.input(credentials.extend({
     name: z.string().trim().min(2).max(180),
@@ -58,6 +67,32 @@ export const customerRouter = router({
     }
     const reset = await shopDb.resetCustomerPassword(tokenHash, await hashCustomerSecret(input.password));
     if (!reset) throw new TRPCError({ code: "BAD_REQUEST", message: "This password reset link is invalid or has expired. Request a new one." });
+    return { success: true } as const;
+  }),
+  requestSignInLink: publicProcedure.input(z.object({ email: z.string().trim().email().max(320) })).mutation(async ({ input }) => {
+    assertPasswordResetEmailConfigured();
+    const email = normalizeCustomerEmail(input.email);
+    if (!await shopDb.findCustomer(email)) return { success: true } as const;
+
+    const token = randomBytes(32).toString("base64url");
+    const tokenHash = createHash("sha256").update(token).digest("hex");
+    const issued = await shopDb.createCustomerSignInLink(email, tokenHash, new Date(Date.now() + SIGN_IN_LINK_TTL_MS));
+    if (!issued) return { success: true } as const;
+    try {
+      await sendCustomerSignInLink(email, token);
+    } catch {
+      await shopDb.deleteCustomerSignInLink(email, tokenHash);
+      throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Could not send the sign-in email. Please try again later." });
+    }
+    return { success: true } as const;
+  }),
+  signInWithLink: publicProcedure.input(z.object({
+    token: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+  })).mutation(async ({ input, ctx }) => {
+    const tokenHash = createHash("sha256").update(input.token).digest("hex");
+    const email = await shopDb.consumeCustomerSignInLink(tokenHash);
+    if (!email) throw new TRPCError({ code: "UNAUTHORIZED", message: "This sign-in link has expired or was already used. Request a new one." });
+    ctx.res.cookie(CUSTOMER_COOKIE_NAME, await createCustomerSession(email), { ...getSessionCookieOptions(ctx.req), maxAge: CUSTOMER_SESSION_MS });
     return { success: true } as const;
   }),
   login: publicProcedure.input(credentials).mutation(async ({ input, ctx }) => {

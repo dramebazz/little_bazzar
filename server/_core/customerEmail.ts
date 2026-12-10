@@ -54,3 +54,15 @@ export async function sendCustomerPasswordReset(email: string, token: string) {
     html: `<p>Use the link below to reset your Little Bazaar password. It expires in 30 minutes.</p><p><a href="${resetUrl.toString()}">Reset your password</a></p><p>If you did not request this, you can ignore this email.</p>`,
   });
 }
+
+export async function sendCustomerSignInLink(email: string, token: string) {
+  const signInUrl = new URL("/account", getPublicBaseUrl());
+  signInUrl.searchParams.set("signInToken", token);
+  await getTransporter().sendMail({
+    from: { name: "Little Bazaar", address: ENV.gmailUser },
+    to: email,
+    subject: "Your Little Bazaar sign-in link",
+    text: `Use this secure link to sign in to your Little Bazaar account. It expires in 15 minutes and can only be used once:\n\n${signInUrl.toString()}\n\nIf you did not request this, you can ignore this email.`,
+    html: `<p>Use this secure link to sign in to your Little Bazaar account. It expires in 15 minutes and can only be used once.</p><p><a href="${signInUrl.toString()}">Sign in to Little Bazaar</a></p><p>If you did not request this, you can ignore this email.</p>`,
+  });
+}

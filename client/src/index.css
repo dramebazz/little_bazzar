@@ -436,3 +436,46 @@ img { display: block; max-width: 100%; }
   .media-nav { width: 31px; height: 31px; }
   .detail-thumbnails button { width: 52px; height: 52px; }
 }
+.account-page { background: #f4f0e7; }
+.account-auth-panel { width: min(520px, 100%); padding: 18px 10px 24px; margin: 0 auto; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.account-auth-heading { margin: 0 auto 25px; text-align: center; }
+.account-auth-heading h1 { margin: 0 0 7px; color: #141b2a; font-size: clamp(29px, 6vw, 37px); font-weight: 800; letter-spacing: -.045em; line-height: 1.15; }
+.account-auth-heading p { max-width: 420px; margin: 0 auto; color: #7c8798; font-size: 15px; line-height: 1.55; }
+.account-auth-heading .eyebrow { display: block; margin-bottom: 8px; }
+.account-auth-tabs { display: grid; grid-template-columns: repeat(2, 1fr); margin: 0 0 24px; border-bottom: 1px solid #ddd7cc; }
+.account-auth-tabs button { min-height: 48px; padding: 0 12px 8px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: #8d8a84; font-size: 15px; font-weight: 600; cursor: pointer; }
+.account-auth-tabs button.active { border-bottom-color: #ef543e; color: #26241f; }
+.account-auth-tabs button:focus-visible, .account-auth-back:focus-visible, .account-home-link:focus-visible { outline: 2px solid #ef806e; outline-offset: 3px; }
+.account-auth-form { gap: 18px; }
+.account-auth-form label { gap: 6px; color: #788396; font-size: 12px; font-weight: 800; letter-spacing: .045em; text-transform: uppercase; }
+.account-auth-form label small { letter-spacing: 0; text-transform: none; }
+.account-auth-form label > input { min-height: 52px; padding: 10px 0; border: 0; border-bottom: 1px solid #524d45; border-radius: 0; background: transparent; color: #242323; font-size: 15px; font-weight: 500; letter-spacing: 0; text-transform: none; }
+.account-auth-form label > input::placeholder, .account-password-input input::placeholder { color: #a19c92; opacity: 1; }
+.account-auth-form label > input:focus { border-bottom-color: #ed593f; outline: 0; box-shadow: 0 1px 0 #ed593f; }
+.account-password-input { display: flex; align-items: center; min-height: 52px; border-bottom: 1px solid #524d45; }
+.account-password-input:focus-within { border-bottom-color: #ed593f; box-shadow: 0 1px 0 #ed593f; }
+.account-password-input input { width: 100%; min-width: 0; min-height: 50px; padding: 10px 0; border: 0; outline: 0; background: transparent; color: #242323; font-size: 15px; font-weight: 500; letter-spacing: 0; }
+.account-password-input button { display: grid; width: 38px; height: 42px; flex: 0 0 auto; place-items: center; padding: 0; border: 0; background: transparent; color: #8993a1; cursor: pointer; }
+.account-auth-form .button { min-height: 50px; justify-content: center; gap: 10px; margin-top: 5px; font-size: 14px; }
+.account-auth-form .button span { font-size: 19px; line-height: 1; }
+.account-auth-panel .account-inline-link { margin: 0 0 0 auto; color: #667287; font-size: 14px; font-weight: 500; }
+.account-login-links { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: -5px 0; }
+.account-auth-panel .account-login-links .account-inline-link { margin: 0; font-size: 13px; text-align: left; }
+.account-login-links .account-inline-link:disabled { color: #9da4ae; cursor: wait; }
+.account-signin-link-notice { margin: -4px 0 0; color: #667b63; font-size: 11px; line-height: 1.55; }
+.account-auth-panel .field-error { font-size: 10px !important; letter-spacing: 0; line-height: 1.5; text-transform: none; }
+.account-home-link { display: block; width: max-content; margin: 34px auto 0; color: #8c98a9; font-size: 13px; text-align: center; }
+.account-auth-back { display: block; margin: 19px auto 0; padding: 6px; border: 0; background: transparent; color: #68758a; font-size: 13px; cursor: pointer; }
+.account-link-retry { display: flex; align-items: center; justify-content: center; min-height: 48px; }
+.account-auth-panel .account-reset-notice { margin-top: 20px; font-size: 13px; }
+.account-state-panel { border: 0; background: transparent; box-shadow: none; color: #778398; text-align: center; }
+.account-page-auth main { margin: 0 auto 80px; padding-top: 72px; }
+@media (max-width: 720px) {
+  .account-auth-panel { padding: 12px 6px 24px; }
+  .account-auth-heading { margin-bottom: 22px; }
+  .account-auth-heading p { font-size: 14px; }
+  .account-auth-tabs button { min-height: 45px; font-size: 14px; }
+  .account-auth-panel .account-login-links .account-inline-link { font-size: 11px; }
+  .account-home-link { margin-top: 27px; }
+  .account-page-auth main { padding-top: 38px; }
+}

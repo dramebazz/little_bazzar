@@ -72,6 +72,20 @@ export async function resetCustomerPassword(tokenHash: string, passwordHash: str
   return mongo.resetCustomerPassword(tokenHash, passwordHash);
 }
 
+export async function createCustomerSignInLink(email: string, tokenHash: string, expiresAt: Date) {
+  if (!process.env.MONGODB_URI) throw new Error("Customer sign-in links require the MongoDB shop adapter.");
+  return mongo.createCustomerSignInLink(email, tokenHash, expiresAt);
+}
+
+export async function deleteCustomerSignInLink(email: string, tokenHash: string) {
+  return mongo.deleteCustomerSignInLink(email, tokenHash);
+}
+
+export async function consumeCustomerSignInLink(tokenHash: string) {
+  if (!process.env.MONGODB_URI) throw new Error("Customer sign-in links require the MongoDB shop adapter.");
+  return mongo.consumeCustomerSignInLink(tokenHash);
+}
+
 export async function listCustomerOrders(email: string) {
   if (process.env.MONGODB_URI) return mongo.listCustomerOrders(email);
   return [];
