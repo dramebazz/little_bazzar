@@ -15,13 +15,6 @@ const MAXMEM = 64 * 1024 * 1024;
 const ISSUER = "little-bazaar";
 const AUDIENCE = "little-bazaar-customer";
 
-export const recoveryQuestions = [
-  "What was the name of your first school?",
-  "What is the name of your childhood best friend?",
-  "What was your first pet’s name?",
-  "What is your favourite food?",
-] as const;
-
 function derive(password: string, salt: Buffer) {
   return new Promise<Buffer>((resolve, reject) => {
     scryptCallback(password, salt, KEY_LENGTH, { N: SCRYPT_N, r: SCRYPT_R, p: SCRYPT_P, maxmem: MAXMEM }, (error, key) => {

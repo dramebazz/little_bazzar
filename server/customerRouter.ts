@@ -1,24 +1,23 @@
+import { createHash, randomBytes } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { CUSTOMER_COOKIE_NAME, CUSTOMER_SESSION_MS } from "../shared/const.js";
 import { getSessionCookieOptions } from "./_core/cookies.js";
-import { createCustomerSession, hashCustomerSecret, normalizeCustomerEmail, recoveryQuestions, validateCustomerPassword, verifyCustomerSecret } from "./_core/customerAuth.js";
+import { createCustomerSession, hashCustomerSecret, normalizeCustomerEmail, validateCustomerPassword, verifyCustomerSecret } from "./_core/customerAuth.js";
+import { assertPasswordResetEmailConfigured, sendCustomerPasswordReset } from "./_core/customerEmail.js";
 import { publicProcedure, router } from "./_core/trpc.js";
 import * as shopDb from "./shopDb.js";
 
 const credentials = z.object({ email: z.string().trim().email().max(320), password: z.string().min(1).max(128) });
+const PASSWORD_RESET_TTL_MS = 30 * 60_000;
 export const customerRouter = router({
   me: publicProcedure.query(async ({ ctx }) => {
     if (!ctx.customer) return null;
     const account = await shopDb.findCustomer(ctx.customer.email);
     return account ? { email: account.email, name: account.name } : null;
   }),
-  securityQuestion: publicProcedure.query(() => recoveryQuestions[Math.floor(Math.random() * recoveryQuestions.length)]),
-  securityQuestions: publicProcedure.query(() => recoveryQuestions),
   register: publicProcedure.input(credentials.extend({
     name: z.string().trim().min(2).max(180),
-    securityQuestion: z.enum(recoveryQuestions),
-    securityAnswer: z.string().trim().min(1).max(255),
   })).mutation(async ({ input, ctx }) => {
     validateCustomerPassword(input.password);
     const email = normalizeCustomerEmail(input.email);
@@ -26,8 +25,39 @@ export const customerRouter = router({
     if ((await shopDb.listCustomerOrders(email)).length > 0) {
       throw new TRPCError({ code: "CONFLICT", message: "This email already has guest orders. Please contact the store to verify ownership before creating an account." });
     }
-    await shopDb.createCustomer({ email, name: input.name.trim(), passwordHash: await hashCustomerSecret(input.password), recoveryQuestion: input.securityQuestion, recoveryAnswerHash: await hashCustomerSecret(input.securityAnswer.toLowerCase()) });
+    await shopDb.createCustomer({ email, name: input.name.trim(), passwordHash: await hashCustomerSecret(input.password) });
     ctx.res.cookie(CUSTOMER_COOKIE_NAME, await createCustomerSession(email), { ...getSessionCookieOptions(ctx.req), maxAge: CUSTOMER_SESSION_MS });
+    return { success: true } as const;
+  }),
+  requestPasswordReset: publicProcedure.input(z.object({ email: z.string().trim().email().max(320) })).mutation(async ({ input }) => {
+    assertPasswordResetEmailConfigured();
+    const email = normalizeCustomerEmail(input.email);
+    const account = await shopDb.findCustomer(email);
+    if (!account) return { success: true } as const;
+
+    const token = randomBytes(32).toString("base64url");
+    const tokenHash = createHash("sha256").update(token).digest("hex");
+    const issued = await shopDb.createCustomerPasswordReset(email, tokenHash, new Date(Date.now() + PASSWORD_RESET_TTL_MS));
+    if (!issued) return { success: true } as const;
+    try {
+      await sendCustomerPasswordReset(email, token);
+    } catch {
+      await shopDb.deleteCustomerPasswordReset(email, tokenHash);
+      throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Could not send the reset email. Please try again later." });
+    }
+    return { success: true } as const;
+  }),
+  resetPassword: publicProcedure.input(z.object({
+    token: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+    password: z.string().min(8).max(128),
+  })).mutation(async ({ input }) => {
+    validateCustomerPassword(input.password);
+    const tokenHash = createHash("sha256").update(input.token).digest("hex");
+    if (!await shopDb.hasCustomerPasswordReset(tokenHash)) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "This password reset link is invalid or has expired. Request a new one." });
+    }
+    const reset = await shopDb.resetCustomerPassword(tokenHash, await hashCustomerSecret(input.password));
+    if (!reset) throw new TRPCError({ code: "BAD_REQUEST", message: "This password reset link is invalid or has expired. Request a new one." });
     return { success: true } as const;
   }),
   login: publicProcedure.input(credentials).mutation(async ({ input, ctx }) => {

@@ -1,5 +1,5 @@
 import * as mongo from "./shopMongoDb.js";
-import type { CheckoutInput, ProductInput } from "./shopTypes.js";
+import type { CatalogProduct, CheckoutInput, ProductInput } from "./shopTypes.js";
 
 export type { CheckoutInput, ProductInput } from "./shopTypes.js";
 
@@ -7,8 +7,8 @@ async function adapter() {
   return process.env.MONGODB_URI ? mongo : import("./shopMysqlDb.js");
 }
 
-export async function listCatalog(search?: string, category?: string) {
-  return (await adapter()).listCatalog(search, category);
+export async function listCatalog(search?: string, category?: string, limit = 12, cursor = 0): Promise<{ items: CatalogProduct[]; nextCursor?: number }> {
+  return (await adapter()).listCatalog(search, category, limit, cursor);
 }
 
 export async function listCategories() {
@@ -54,8 +54,22 @@ export async function createCustomer(input: Parameters<typeof mongo.createCustom
   return mongo.createCustomer(input);
 }
 
-export async function updateCustomerPassword(email: string, passwordHash: string) {
-  return mongo.updateCustomerPassword(email, passwordHash);
+export async function createCustomerPasswordReset(email: string, tokenHash: string, expiresAt: Date) {
+  if (!process.env.MONGODB_URI) throw new Error("Customer password recovery requires the MongoDB shop adapter.");
+  return mongo.createCustomerPasswordReset(email, tokenHash, expiresAt);
+}
+
+export async function deleteCustomerPasswordReset(email: string, tokenHash: string) {
+  return mongo.deleteCustomerPasswordReset(email, tokenHash);
+}
+
+export async function hasCustomerPasswordReset(tokenHash: string) {
+  return mongo.hasCustomerPasswordReset(tokenHash);
+}
+
+export async function resetCustomerPassword(tokenHash: string, passwordHash: string) {
+  if (!process.env.MONGODB_URI) throw new Error("Customer password recovery requires the MongoDB shop adapter.");
+  return mongo.resetCustomerPassword(tokenHash, passwordHash);
 }
 
 export async function listCustomerOrders(email: string) {
@@ -63,8 +77,13 @@ export async function listCustomerOrders(email: string) {
   return [];
 }
 
-export async function updateOrderStatus(id: number, status: Parameters<typeof mongo.updateOrderStatus>[1]) {
-  return (await adapter()).updateOrderStatus(id, status);
+export async function updateOrderStatus(id: number, status: Parameters<typeof mongo.updateOrderStatus>[1], cancellationReason?: string) {
+  if (process.env.MONGODB_URI) return mongo.updateOrderStatus(id, status, undefined, cancellationReason);
+  return (await adapter()).updateOrderStatus(id, status, cancellationReason);
+}
+
+export async function deleteCancelledOrder(id: number) {
+  return (await adapter()).deleteCancelledOrder(id);
 }
 
 export async function cancelCustomerOrder(id: number, email: string, reason: string) {

@@ -26,9 +26,23 @@ Set these four variables in Vercel **Production** (and in **Preview** if you wan
 | `STORE_ADMIN_EMAIL` | The one email address allowed to manage the shop. |
 | `STORE_ADMIN_PASSWORD_HASH` | Run `pnpm admin:hash-password` in a terminal, then paste the printed hash—not the original password. |
 
-Product image uploads are stored directly in MongoDB with the product document. The admin product form accepts JPG, PNG, WEBP, and GIF files up to 5 MB; no separate image-storage service or credentials are required.
+Product photos are compressed and stored with the product document. The admin form accepts up to five JPG, PNG, WEBP, or GIF photos (up to 3 MB each before compression) and an optional HTTPS YouTube, Vimeo, or direct MP4/WEBM/OGG video URL. No separate media-storage service is required. Admins can cancel shipped orders with a reason, but delivered orders cannot be cancelled; cancelling an already-shipped order does not add the item back to stock. Only cancelled orders can be permanently deleted, and their line items are removed with them.
 
-The optional map and auxiliary-service variables are documented in `.env.example`. Email/password sign-in does not require third-party identity credentials. Never put secrets in source files or prefix them with `VITE_`.
+For MySQL deployments, apply the schema changes with `pnpm db:migrate` after setting `DATABASE_URL`.
+
+### Customer password recovery
+
+Password reset links are sent through Gmail SMTP; no paid email provider is required. Use a personal Gmail account with 2-Step Verification enabled and create an [App Password](https://support.google.com/accounts/answer/185833). Add these server-only variables to Vercel Production (and Preview if used):
+
+| Variable | What to enter |
+| --- | --- |
+| `GMAIL_USER` | The Gmail address that will send reset links. |
+| `GMAIL_APP_PASSWORD` | The Google App Password, not your normal Gmail password. |
+| `PUBLIC_APP_URL` | The deployed site origin, such as `https://your-store.vercel.app`. |
+
+Reset links expire after 30 minutes and can only be used once. Never put secrets in source files or prefix them with `VITE_`.
+
+The optional map and auxiliary-service variables are documented in `.env.example`. Email/password sign-in does not require third-party identity credentials.
 
 ## Deploy
 

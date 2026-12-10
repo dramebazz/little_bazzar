@@ -15,6 +15,27 @@
       "when": 1794361490926,
       "tag": "0001_abnormal_mandroid",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "5",
+      "when": 1796898929817,
+      "tag": "0002_fast_zzzax",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "5",
+      "when": 1796899006972,
+      "tag": "0003_faulty_princess_powerful",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "5",
+      "when": 1796899060542,
+      "tag": "0004_thankful_titania",
+      "breakpoints": true
     }
   ]
 }

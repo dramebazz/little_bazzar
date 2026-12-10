@@ -3,6 +3,19 @@ export type ProductInput = {
   description: string;
   category: string;
   imageUrl: string;
+  images?: string[];
+  videoUrl?: string | null;
+  price: number;
+  stock: number;
+  options: string[];
+};
+
+export type CatalogProduct = {
+  id: number;
+  publicId?: string;
+  name: string;
+  category: string;
+  imageUrl: string;
   price: number;
   stock: number;
   options: string[];

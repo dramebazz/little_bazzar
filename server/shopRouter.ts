@@ -4,22 +4,47 @@ import { adminProcedure, publicProcedure, router } from "./_core/trpc.js";
 import { normalizeCustomerEmail } from "./_core/customerAuth.js";
 import * as shopDb from "./shopDb.js";
 
+const productImage = z.string().trim().max(4_000_000).refine(value => /^https?:\/\//i.test(value) || /^data:image\/(?:jpeg|png|webp|gif);base64,/.test(value), "Upload an image or use an http/https image URL.");
+
+function isSupportedProductVideoUrl(value: string) {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:") return false;
+    const host = url.hostname.toLowerCase();
+    return ["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "youtube-nocookie.com", "www.youtube-nocookie.com", "vimeo.com", "www.vimeo.com", "player.vimeo.com"].includes(host)
+      || /\.(?:mp4|webm|ogg)$/i.test(url.pathname);
+  } catch {
+    return false;
+  }
+}
+
 const productInput = z.object({
   id: z.number().int().positive().optional(),
   name: z.string().trim().min(2).max(255),
   description: z.string().trim().min(5).max(5000),
   category: z.string().trim().min(2).max(120),
-  imageUrl: z.string().trim().max(4_000_000).refine(value => /^https?:\/\//i.test(value) || /^data:image\/(?:jpeg|png|webp|gif);base64,/.test(value), "Upload an image or use an http/https image URL."),
+  imageUrl: productImage,
+  images: z.array(productImage).min(1).max(5).optional(),
+  videoUrl: z.string().trim().max(2048).optional().refine(value => !value || isSupportedProductVideoUrl(value), "Use a secure YouTube, Vimeo, or direct video URL."),
   price: z.number().int().positive().max(10_000_000),
   stock: z.number().int().min(0).max(1_000_000),
   options: z.array(z.string().trim().min(1).max(255)).max(50),
+}).superRefine((input, context) => {
+  if ((input.images ?? [input.imageUrl]).reduce((total, image) => total + image.length, 0) > 7_000_000) {
+    context.addIssue({ code: "custom", path: ["images"], message: "Product photos must total 7 MB or less." });
+  }
 });
 
 const statusInput = z.enum(["new", "confirmed", "packed", "shipped", "delivered", "cancelled"]);
 
 export const shopRouter = router({
-  catalog: publicProcedure.input(z.object({ search: z.string().trim().max(120).optional(), category: z.string().trim().max(120).optional() }).optional())
-    .query(({ input }) => shopDb.listCatalog(input?.search || undefined, input?.category || undefined)),
+  catalog: publicProcedure.input(z.object({
+    search: z.string().trim().max(120).optional(),
+    category: z.string().trim().max(120).optional(),
+    limit: z.number().int().min(1).max(30).default(12),
+    cursor: z.number().int().min(0).nullish(),
+  }).optional())
+    .query(({ input }) => shopDb.listCatalog(input?.search || undefined, input?.category || undefined, input?.limit ?? 12, input?.cursor ?? 0)),
   categories: publicProcedure.query(() => shopDb.listCategories()),
   product: publicProcedure.input(z.object({ publicId: z.string().regex(/^[A-Za-z0-9]{12}$/) }))
     .query(({ input }) => shopDb.findProduct(input.publicId)),
@@ -59,7 +84,15 @@ export const shopRouter = router({
     deleteProduct: adminProcedure.input(z.object({ id: z.number().int().positive() }))
       .mutation(({ input }) => shopDb.deleteProduct(input.id)),
     orders: adminProcedure.query(() => shopDb.listOrders()),
-    updateOrderStatus: adminProcedure.input(z.object({ id: z.number().int().positive(), status: statusInput }))
-      .mutation(({ input }) => shopDb.updateOrderStatus(input.id, input.status)),
+    updateOrderStatus: adminProcedure.input(z.object({
+      id: z.number().int().positive(),
+      status: statusInput,
+      cancellationReason: z.string().trim().min(1).max(500).optional(),
+    }).refine(input => input.status !== "cancelled" || Boolean(input.cancellationReason), {
+      path: ["cancellationReason"],
+      message: "Enter a reason before cancelling this order.",
+    })).mutation(({ input }) => shopDb.updateOrderStatus(input.id, input.status, input.cancellationReason)),
+    deleteOrder: adminProcedure.input(z.object({ id: z.number().int().positive() }))
+      .mutation(({ input }) => shopDb.deleteCancelledOrder(input.id)),
   }),
 });

@@ -1,4 +1,4 @@
-import { boolean, int, mysqlEnum, mysqlTable, text, timestamp, varchar } from "drizzle-orm/mysql-core";
+import { boolean, int, longtext, mysqlEnum, mysqlTable, text, timestamp, varchar } from "drizzle-orm/mysql-core";
 
 export const users = mysqlTable("users", {
   id: int("id").autoincrement().primaryKey(),
@@ -17,7 +17,9 @@ export const products = mysqlTable("products", {
   name: varchar("name", { length: 255 }).notNull(),
   description: text("description").notNull(),
   category: varchar("category", { length: 120 }).notNull(),
-  imageUrl: text("imageUrl").notNull(),
+  imageUrl: longtext("imageUrl").notNull(),
+  images: longtext("images"),
+  videoUrl: text("videoUrl"),
   price: int("price").notNull(),
   stock: int("stock").default(0).notNull(),
   options: text("options").notNull(),
@@ -38,6 +40,8 @@ export const orders = mysqlTable("orders", {
   notes: text("notes"),
   status: mysqlEnum("status", ["new", "confirmed", "packed", "shipped", "delivered", "cancelled"]).default("new").notNull(),
   total: int("total").notNull(),
+  cancellationReason: text("cancellationReason"),
+  stockRestockedOnCancellation: boolean("stockRestockedOnCancellation"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });

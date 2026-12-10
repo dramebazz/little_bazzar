@@ -1,10 +1,11 @@
 import { randomBytes } from "node:crypto";
 import { MongoClient, type Collection, type ClientSession, type Document } from "mongodb";
 import { TRPCError } from "@trpc/server";
-import type { CheckoutInput, OrderStatus, ProductInput } from "./shopTypes.js";
+import type { CatalogProduct, CheckoutInput, OrderStatus, ProductInput } from "./shopTypes.js";
 
 export type ProductRecord = {
   id: number; publicId?: string; name: string; description: string; category: string; imageUrl: string;
+  images?: string[]; videoUrl?: string | null;
   price: number; stock: number; options: string[]; isActive: boolean; createdAt: Date; updatedAt: Date;
 };
 export type OrderItemRecord = {
@@ -18,16 +19,22 @@ export type OrderRecord = {
   id: number; orderNumber: string; customerName: string; phone: string; email: string | null;
   address: string; city: string; pincode: string; notes: string | null; status: OrderStatus;
   total: number; createdAt: Date; updatedAt: Date; cancellationReason?: string | null;
+  stockRestockedOnCancellation?: boolean | null;
 };
 export type CustomerAccountDoc = {
   _id?: unknown;
   email: string;
   name: string;
   passwordHash: string;
-  recoveryQuestion: string;
-  recoveryAnswerHash: string;
   createdAt: Date;
   updatedAt: Date;
+};
+type CustomerPasswordResetDoc = {
+  _id?: unknown;
+  email: string;
+  tokenHash: string;
+  expiresAt: Date;
+  createdAt: Date;
 };
 export type ShopOrderStatus = OrderStatus;
 type ProductDoc = Omit<ProductRecord, "options"> & { options: string[] };
@@ -40,6 +47,7 @@ function createPublicId() {
 
 let clientPromise: Promise<MongoClient> | undefined;
 let indexesPromise: Promise<void> | undefined;
+let publicIndexesPromise: Promise<void> | undefined;
 function mongoClient(): Promise<MongoClient> {
   const uri = process.env.MONGODB_URI;
   if (!uri) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "The store database is unavailable." });
@@ -48,6 +56,18 @@ function mongoClient(): Promise<MongoClient> {
     clientPromise = client.connect().catch((error: unknown) => { clientPromise = undefined; throw error; });
   }
   return clientPromise!;
+}
+async function ensurePublicIndexes(client: MongoClient) {
+  const db = client.db();
+  if (!publicIndexesPromise) {
+    const products = db.collection("shop_products");
+    publicIndexesPromise = Promise.all([
+      products.createIndex({ isActive: 1, createdAt: -1 }),
+      products.createIndex({ isActive: 1, category: 1, createdAt: -1 }),
+      products.createIndex({ publicId: 1 }, { unique: true, sparse: true }),
+    ]).then(() => undefined).catch(error => { publicIndexesPromise = undefined; throw error; });
+  }
+  await publicIndexesPromise;
 }
 async function collections() {
   const client = await mongoClient();
@@ -62,6 +82,9 @@ async function collections() {
       db.collection("shop_orders").createIndex({ createdAt: -1 }),
       db.collection("shop_order_items").createIndex({ orderId: 1 }),
       db.collection("customer_accounts").createIndex({ email: 1 }, { unique: true }),
+      db.collection("customer_password_resets").createIndex({ email: 1 }, { unique: true }),
+      db.collection("customer_password_resets").createIndex({ tokenHash: 1 }, { unique: true }),
+      db.collection("customer_password_resets").createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     ]).then(() => undefined).catch(error => { indexesPromise = undefined; throw error; });
   }
   await indexesPromise;
@@ -72,6 +95,7 @@ async function collections() {
     items: db.collection<OrderItemRecord & Document>("shop_order_items"),
     counters: db.collection<{ _id: string; value: number } & Document>("shop_counters"),
     customers: db.collection<CustomerAccountDoc & Document>("customer_accounts"),
+    passwordResets: db.collection<CustomerPasswordResetDoc & Document>("customer_password_resets"),
   };
 }
 async function nextId(counters: Collection<{ _id: string; value: number } & Document>, key: string, session?: ClientSession) {
@@ -83,32 +107,52 @@ async function nextId(counters: Collection<{ _id: string; value: number } & Docu
   if (!result) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Could not allocate a store record ID." });
   return result.value;
 }
-function productShape(doc: ProductDoc): ProductRecord { return { ...doc, options: Array.isArray(doc.options) ? doc.options.filter((x): x is string => typeof x === "string") : [] }; }
+function productShape(doc: ProductDoc): ProductRecord {
+  const images = Array.isArray(doc.images) ? doc.images.filter((image): image is string => typeof image === "string" && image.length > 0) : [];
+  return {
+    ...doc,
+    images: images.length ? images : [doc.imageUrl],
+    videoUrl: typeof doc.videoUrl === "string" ? doc.videoUrl : null,
+    options: Array.isArray(doc.options) ? doc.options.filter((x): x is string => typeof x === "string") : [],
+  };
+}
 function cleanOptions(options: string[]) { return options.map(option => option.trim()).filter(Boolean); }
 function unavailable() { return new TRPCError({ code: "BAD_REQUEST", message: "A product in your bag is no longer available. Please refresh your bag." }); }
 
-export async function listCatalog(search?: string, category?: string) {
+export async function listCatalog(search?: string, category?: string, limit = 12, cursor = 0): Promise<{ items: CatalogProduct[]; nextCursor?: number }> {
   const client = await mongoClient();
+  await ensurePublicIndexes(client);
   const products = client.db().collection<ProductDoc>("shop_products");
   const filter: Document = { isActive: true };
   if (category && category !== "All") filter.category = category;
   if (search) filter.name = { $regex: search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" };
-  const rows = await products.find(filter).sort({ createdAt: -1 }).toArray();
-  for (const row of rows) if (!row.publicId) {
+  const rows = await products.find(filter, { projection: { _id: 0, id: 1, publicId: 1, name: 1, category: 1, imageUrl: 1, price: 1, stock: 1, options: 1 } }).sort({ createdAt: -1 }).skip(cursor).limit(limit + 1).toArray();
+  const hasMore = rows.length > limit;
+  if (hasMore) rows.pop();
+  await Promise.all(rows.map(async row => {
+    if (row.publicId) return;
     const publicId = createPublicId();
-    await products.updateOne({ id: row.id, publicId: { $exists: false } }, { $set: { publicId } });
-    row.publicId = publicId;
-  }
-  return rows.map(productShape);
+    const result = await products.updateOne({ id: row.id, publicId: { $exists: false } }, { $set: { publicId } });
+    if (result.modifiedCount === 1) row.publicId = publicId;
+    else row.publicId = (await products.findOne({ id: row.id }, { projection: { publicId: 1 } }))?.publicId;
+  }));
+  const items: CatalogProduct[] = rows.map(row => ({
+    id: row.id, publicId: row.publicId, name: row.name, category: row.category,
+    imageUrl: row.imageUrl, price: row.price, stock: row.stock,
+    options: Array.isArray(row.options) ? row.options.filter((option): option is string => typeof option === "string") : [],
+  }));
+  return { items, nextCursor: hasMore ? cursor + limit : undefined };
 }
 export async function listCategories() {
   const client = await mongoClient();
+  await ensurePublicIndexes(client);
   const products = client.db().collection<ProductDoc>("shop_products");
   const categories = await products.distinct("category", { isActive: true });
   return categories.filter((category): category is string => typeof category === "string" && category.length > 0).sort();
 }
 export async function findProductByPublicId(publicId: string) {
   const client = await mongoClient();
+  await ensurePublicIndexes(client);
   const products = client.db().collection<ProductDoc>("shop_products");
   const product = await products.findOne({ publicId, isActive: true });
   return product ? productShape(product) : null;
@@ -135,9 +179,41 @@ export async function createCustomer(input: Omit<CustomerAccountDoc, "_id" | "cr
   await customers.insertOne(account);
   return account;
 }
-export async function updateCustomerPassword(email: string, passwordHash: string) {
-  const { customers } = await collections();
-  await customers.updateOne({ email: email.trim().toLowerCase() }, { $set: { passwordHash, updatedAt: new Date() } });
+export async function createCustomerPasswordReset(email: string, tokenHash: string, expiresAt: Date) {
+  const { passwordResets } = await collections();
+  const normalizedEmail = email.trim().toLowerCase();
+  const now = new Date();
+  const cooldownBefore = new Date(now.getTime() - 60_000);
+  const update = await passwordResets.updateOne(
+    { email: normalizedEmail, createdAt: { $lte: cooldownBefore } },
+    { $set: { tokenHash, expiresAt, createdAt: now } },
+  );
+  if (update.modifiedCount === 1) return true;
+  try {
+    await passwordResets.insertOne({ email: normalizedEmail, tokenHash, expiresAt, createdAt: now });
+    return true;
+  } catch (error) {
+    if (error && typeof error === "object" && "code" in error && error.code === 11000) return false;
+    throw error;
+  }
+}
+export async function deleteCustomerPasswordReset(email: string, tokenHash: string) {
+  const { passwordResets } = await collections();
+  await passwordResets.deleteOne({ email: email.trim().toLowerCase(), tokenHash });
+}
+export async function hasCustomerPasswordReset(tokenHash: string) {
+  const { passwordResets } = await collections();
+  return Boolean(await passwordResets.findOne({ tokenHash, expiresAt: { $gt: new Date() } }, { projection: { _id: 1 } }));
+}
+export async function resetCustomerPassword(tokenHash: string, passwordHash: string) {
+  const { customers, passwordResets } = await collections();
+  const reset = await passwordResets.findOneAndDelete({ tokenHash, expiresAt: { $gt: new Date() } });
+  if (!reset) return false;
+  const result = await customers.updateOne(
+    { email: reset.email },
+    { $set: { passwordHash, updatedAt: new Date() }, $unset: { recoveryQuestion: "", recoveryAnswerHash: "" } },
+  );
+  return result.matchedCount === 1;
 }
 export async function listCustomerOrders(email: string) {
   const { orders, items, products } = await collections();
@@ -162,7 +238,12 @@ export async function listCustomerOrders(email: string) {
 export async function saveProduct(input: ProductInput & { id?: number }) {
   const { products, counters } = await collections();
   const now = new Date();
-  const values = { name: input.name.trim(), description: input.description.trim(), category: input.category.trim(), imageUrl: input.imageUrl.trim(), price: input.price, stock: input.stock, options: cleanOptions(input.options), updatedAt: now };
+  const images = input.images?.length ? input.images : [input.imageUrl];
+  const values = {
+    name: input.name.trim(), description: input.description.trim(), category: input.category.trim(),
+    imageUrl: images[0]!.trim(), images: images.map(image => image.trim()), videoUrl: input.videoUrl?.trim() || null,
+    price: input.price, stock: input.stock, options: cleanOptions(input.options), updatedAt: now,
+  };
   if (input.id) {
     const result = await products.findOneAndUpdate({ id: input.id }, { $set: values }, { returnDocument: "after" });
     if (!result) throw new TRPCError({ code: "NOT_FOUND", message: "Product not found." });
@@ -241,7 +322,7 @@ export async function updateOrderStatus(id: number, status: OrderStatus, custome
     await session.withTransaction(async () => {
       const current = await orders.findOne(customerEmail ? { id, email: customerEmail.trim().toLowerCase() } : { id }, { session });
       if (!current) throw new TRPCError({ code: "NOT_FOUND", message: "Order not found." });
-      if (status === "cancelled" && !["new", "confirmed", "packed"].includes(current.status)) {
+      if (customerEmail && status === "cancelled" && !["new", "confirmed", "packed"].includes(current.status)) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "This order can no longer be cancelled because it has already been shipped or completed." });
       }
       if (current.status !== status && (current.status === "cancelled" || status === "cancelled")) {
@@ -251,20 +332,55 @@ export async function updateOrderStatus(id: number, status: OrderStatus, custome
         for (const [productId, quantity] of quantities) {
           const product = await products.findOne({ id: productId }, { session });
           if (!product) continue;
-          if (current.status === "cancelled" && status !== "cancelled") {
+          if (current.status === "cancelled" && status !== "cancelled" && current.stockRestockedOnCancellation !== false) {
             const res = await products.updateOne({ id: productId, stock: { $gte: quantity } }, { $inc: { stock: -quantity }, $set: { updatedAt: new Date() } }, { session });
             if (res.modifiedCount !== 1) throw new TRPCError({ code: "BAD_REQUEST", message: `Not enough ${product.name} in stock to reopen this order.` });
-          } else if (current.status !== "cancelled" && status === "cancelled") {
+          } else if (current.status !== "cancelled" && status === "cancelled" && ["new", "confirmed", "packed"].includes(current.status)) {
             await products.updateOne({ id: productId }, { $inc: { stock: quantity }, $set: { updatedAt: new Date() } }, { session });
           }
         }
       }
-      const update = { status, updatedAt: new Date(), ...(status === "cancelled" && cancellationReason ? { cancellationReason } : {}) };
-      await orders.updateOne({ id }, { $set: update }, { session });
+      if (current.status === "delivered" && status === "cancelled") {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "A delivered order cannot be cancelled." });
+      }
+      const update = {
+        status,
+        updatedAt: new Date(),
+        ...(status === "cancelled" && cancellationReason ? { cancellationReason } : {}),
+        ...(status === "cancelled" ? {
+          stockRestockedOnCancellation: current.status === "cancelled"
+            ? current.stockRestockedOnCancellation ?? true
+            : ["new", "confirmed", "packed"].includes(current.status),
+        } : {}),
+      };
+      await orders.updateOne(
+        { id },
+        status === "cancelled"
+          ? { $set: update }
+          : { $set: update, $unset: { cancellationReason: "", stockRestockedOnCancellation: "" } },
+        { session },
+      );
       const { _id: _mongoId, items: _embeddedItems, ...record } = current;
       updated = { ...record, ...update };
     }, { readConcern: { level: "snapshot" }, writeConcern: { w: "majority" } });
     if (!updated) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Could not update order status." });
     return updated;
   } finally { await session.endSession(); }
+}
+
+export async function deleteCancelledOrder(id: number) {
+  const { client, orders, items } = await collections();
+  const session = client.startSession();
+  try {
+    await session.withTransaction(async () => {
+      const order = await orders.findOne({ id }, { session });
+      if (!order) throw new TRPCError({ code: "NOT_FOUND", message: "Order not found." });
+      if (order.status !== "cancelled") throw new TRPCError({ code: "BAD_REQUEST", message: "Only cancelled orders can be deleted." });
+      await items.deleteMany({ orderId: id }, { session });
+      await orders.deleteOne({ id }, { session });
+    }, { readConcern: { level: "snapshot" }, writeConcern: { w: "majority" } });
+    return { success: true } as const;
+  } finally {
+    await session.endSession();
+  }
 }

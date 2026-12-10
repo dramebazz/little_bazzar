@@ -3,16 +3,8 @@ import { randomBytes } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { getDb } from "./db";
 import { orderItems, orders, products } from "../drizzle/schema";
-
-export type ProductInput = {
-  name: string;
-  description: string;
-  category: string;
-  imageUrl: string;
-  price: number;
-  stock: number;
-  options: string[];
-};
+import type { CatalogProduct } from "./shopTypes.js";
+import type { ProductInput } from "./shopTypes.js";
 
 export type CheckoutInput = {
   customerName: string;
@@ -45,17 +37,40 @@ function parseOptions(value: string): string[] {
   }
 }
 
-export function shapeProduct(product: typeof products.$inferSelect) {
-  return { ...product, publicId: undefined, options: parseOptions(product.options) };
+function parseImages(value: string, imageUrl: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed.filter((image): image is string => typeof image === "string" && image.length > 0) : [imageUrl];
+  } catch {
+    return [imageUrl];
+  }
 }
 
-export async function listCatalog(search?: string, category?: string) {
+export function shapeProduct(product: typeof products.$inferSelect) {
+  return {
+    ...product,
+    publicId: undefined,
+    images: parseImages(product.images ?? "[]", product.imageUrl),
+    videoUrl: product.videoUrl ?? null,
+    options: parseOptions(product.options),
+  };
+}
+
+export async function listCatalog(search?: string, category?: string, limit = 12, cursor = 0): Promise<{ items: CatalogProduct[]; nextCursor?: number }> {
   const db = await database();
   const filters = [eq(products.isActive, true)];
   if (category && category !== "All") filters.push(eq(products.category, category));
   if (search) filters.push(like(products.name, `%${search}%`));
-  const rows = await db.select().from(products).where(and(...filters)).orderBy(desc(products.createdAt));
-  return rows.map(shapeProduct);
+  const rows = await db.select({
+    id: products.id, name: products.name, category: products.category, imageUrl: products.imageUrl,
+    price: products.price, stock: products.stock, options: products.options,
+  }).from(products).where(and(...filters)).orderBy(desc(products.createdAt)).limit(limit + 1).offset(cursor);
+  const hasMore = rows.length > limit;
+  const page = hasMore ? rows.slice(0, limit) : rows;
+  return {
+    items: page.map(({ options, ...product }) => ({ ...product, publicId: undefined, options: parseOptions(options) })),
+    nextCursor: hasMore ? cursor + limit : undefined,
+  };
 }
 
 export async function listCategories() {
@@ -86,7 +101,9 @@ export async function saveProduct(input: ProductInput & { id?: number }) {
     name: input.name.trim(),
     description: input.description.trim(),
     category: input.category.trim(),
-    imageUrl: input.imageUrl.trim(),
+    imageUrl: (input.images?.[0] ?? input.imageUrl).trim(),
+    images: JSON.stringify(input.images?.length ? input.images : [input.imageUrl]),
+    videoUrl: input.videoUrl?.trim() || null,
     price: input.price,
     stock: input.stock,
     options: serializeOptions(input.options),
@@ -124,7 +141,7 @@ export async function listOrders() {
   const allItems = await db.select().from(orderItems).where(inArray(orderItems.orderId, orderIds));
   const grouped = new Map<number, typeof allItems>();
   for (const item of allItems) grouped.set(item.orderId, [...(grouped.get(item.orderId) ?? []), item]);
-  return allOrders.map(order => ({ ...order, cancellationReason: null, items: grouped.get(order.id) ?? [] }));
+  return allOrders.map(order => ({ ...order, cancellationReason: order.cancellationReason ?? null, items: grouped.get(order.id) ?? [] }));
 }
 
 export async function placeOrder(input: CheckoutInput) {
@@ -179,7 +196,7 @@ export async function placeOrder(input: CheckoutInput) {
   });
 }
 
-export async function updateOrderStatus(id: number, status: "new" | "confirmed" | "packed" | "shipped" | "delivered" | "cancelled") {
+export async function updateOrderStatus(id: number, status: "new" | "confirmed" | "packed" | "shipped" | "delivered" | "cancelled", cancellationReason?: string) {
   const db = await database();
   return db.transaction(async tx => {
     const [current] = await tx.select().from(orders).where(eq(orders.id, id)).for("update").limit(1);
@@ -194,16 +211,36 @@ export async function updateOrderStatus(id: number, status: "new" | "confirmed" 
       for (const [productId, quantity] of quantities) {
         const [product] = await tx.select().from(products).where(eq(products.id, productId)).for("update").limit(1);
         if (!product) continue;
-        if (current.status === "cancelled" && status !== "cancelled") {
+        if (current.status === "cancelled" && status !== "cancelled" && current.stockRestockedOnCancellation !== false) {
           if (product.stock < quantity) throw new TRPCError({ code: "BAD_REQUEST", message: `Not enough ${product.name} in stock to reopen this order.` });
           await tx.update(products).set({ stock: sql`${products.stock} - ${quantity}` }).where(eq(products.id, productId));
-        } else if (current.status !== "cancelled" && status === "cancelled") {
+        } else if (current.status !== "cancelled" && status === "cancelled" && ["new", "confirmed", "packed"].includes(current.status)) {
           await tx.update(products).set({ stock: sql`${products.stock} + ${quantity}` }).where(eq(products.id, productId));
         }
       }
     }
-    await tx.update(orders).set({ status }).where(eq(orders.id, id));
+    await tx.update(orders).set({
+      status,
+      cancellationReason: status === "cancelled" ? cancellationReason ?? current.cancellationReason : null,
+      stockRestockedOnCancellation: status === "cancelled"
+        ? current.status === "cancelled"
+          ? current.stockRestockedOnCancellation ?? true
+          : ["new", "confirmed", "packed"].includes(current.status)
+        : null,
+    }).where(eq(orders.id, id));
     const [updated] = await tx.select().from(orders).where(eq(orders.id, id)).limit(1);
     return updated;
+  });
+}
+
+export async function deleteCancelledOrder(id: number) {
+  const db = await database();
+  return db.transaction(async tx => {
+    const [order] = await tx.select().from(orders).where(eq(orders.id, id)).for("update").limit(1);
+    if (!order) throw new TRPCError({ code: "NOT_FOUND", message: "Order not found." });
+    if (order.status !== "cancelled") throw new TRPCError({ code: "BAD_REQUEST", message: "Only cancelled orders can be deleted." });
+    await tx.delete(orderItems).where(eq(orderItems.orderId, id));
+    await tx.delete(orders).where(eq(orders.id, id));
+    return { success: true } as const;
   });
 }
