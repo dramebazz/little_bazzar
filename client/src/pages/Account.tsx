@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "wouter";
-import { Eye, EyeOff } from "lucide-react";
+import { Clock3, Eye, EyeOff, LogOut, Package, ShoppingBag } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { formatINR } from "@/lib/shop";
@@ -25,6 +25,8 @@ export default function Account() {
     }
     cancelOrder.mutate({ id: orderId, reason: reason.trim() });
   }
+  const recentOrders = dashboard.data?.orders ?? [];
+  const activeOrders = recentOrders.filter(order => ["new", "confirmed", "packed", "shipped"].includes(order.status)).length;
   if (signInToken && !linkSignInComplete) return <AccountShell hideHeader><SignInLinkConfirmation token={signInToken} onSuccess={async () => {
     window.history.replaceState({}, "", "/account");
     toast.success("You’re signed in.");
@@ -34,7 +36,25 @@ export default function Account() {
   if (mode === "reset" && resetToken) return <AccountShell hideHeader><section className="account-panel account-auth-panel"><div className="account-auth-heading"><span className="eyebrow">YOUR ACCOUNT</span><h1>Choose a new password</h1><p>Set a new password for your Little Bazaar account.</p></div><ResetPasswordForm token={resetToken} onSuccess={() => { window.history.replaceState({}, "", "/account"); setMode("login"); toast.success("Your password has been reset. Please sign in."); }} /><button className="account-auth-back" onClick={() => { window.history.replaceState({}, "", "/account"); setMode("login"); }}>Back to sign in</button></section></AccountShell>;
   if (dashboard.isLoading) return <AccountShell><div className="account-panel account-state-panel">Checking your account…</div></AccountShell>;
   if (dashboard.isError) return <AccountShell><section className="account-panel account-load-error"><h2>We couldn’t check your account</h2><p>Please try again. Your account data is safe.</p><button className="button button-primary" onClick={() => void dashboard.refetch()}>Try again</button></section></AccountShell>;
-  if (dashboard.data) return <AccountShell><section className="account-panel account-dashboard"><div className="account-heading"><div><span className="eyebrow">YOUR LITTLE BAZAAR</span><h1>Welcome, {dashboard.data.name.split(" ")[0]}.</h1><p>{dashboard.data.email}</p></div><button className="button button-outline" onClick={() => logout.mutate()}>Sign out</button></div><h2>Your orders</h2>{dashboard.data.orders.length ? <div className="account-orders">{dashboard.data.orders.map(order => <article className="account-order" key={order.id}><div className="account-order-top"><div><strong>{order.orderNumber}</strong><small>{new Date(order.createdAt).toLocaleDateString("en-IN", { dateStyle: "medium" })}</small></div><span className={`account-status account-status-${order.status}`}>{order.status}</span></div><div className="account-order-items">{order.items.map(item => { const itemContent = <><span className="account-order-item-image">{item.imageUrl ? <img src={item.imageUrl} alt="" loading="lazy" /> : null}</span><span>{item.quantity} × {item.productName}</span></>; return item.publicId && item.isActive ? <Link className="account-order-item" href={`/product/${item.publicId}`} key={item.id}>{itemContent}</Link> : <div className="account-order-item" key={item.id}>{itemContent}</div>; })}</div><div className="account-order-footer"><b>{formatINR(order.total)}</b>{["new", "confirmed", "packed"].includes(order.status) && <button className="button button-outline cancel-order-button" disabled={cancelOrder.isPending} onClick={() => requestCancellation(order.id)}>{cancelOrder.isPending ? "Cancelling…" : "Cancel order"}</button>}</div></article>)}</div> : <div className="account-empty"><h3>No orders linked yet</h3><p>Use this email at checkout and your future orders will appear here.</p><Link className="button button-primary" href="/">Start shopping</Link></div>}</section></AccountShell>;
+  if (dashboard.data) return <AccountShell dashboard hideHeader><div className="account-dashboard-layout">
+    <header className="account-dashboard-profile">
+      <span className="account-dashboard-avatar" aria-hidden="true">{dashboard.data.name.trim().charAt(0).toUpperCase()}</span>
+      <div className="account-dashboard-identity"><h1>{dashboard.data.name}</h1><p>{dashboard.data.email}</p></div>
+      <button className="account-dashboard-logout" disabled={logout.isPending} onClick={() => logout.mutate()}><LogOut size={15} />{logout.isPending ? "Logging out…" : "Logout"}</button>
+    </header>
+    <section className="account-summary-grid" aria-label="Order summary">
+      <article className="account-stat-card"><span className="account-stat-icon account-stat-icon-blue"><Package size={19} /></span><div><span>Total Orders</span><strong>{recentOrders.length}</strong></div></article>
+      <article className="account-stat-card"><span className="account-stat-icon account-stat-icon-pink"><Clock3 size={19} /></span><div><span>In Progress</span><strong>{activeOrders}</strong></div></article>
+    </section>
+    <section className="account-recent-panel">
+      <header className="account-recent-header"><h2>Recent Orders</h2><Link href="/">Shop More</Link></header>
+      {recentOrders.length ? <div className="account-orders">{recentOrders.map(order => <article className="account-order" key={order.id}>
+        <div className="account-order-top"><div><strong>{order.orderNumber}</strong><small>{new Date(order.createdAt).toLocaleDateString("en-IN", { dateStyle: "medium" })}</small></div><span className={`account-status account-status-${order.status}`}>{order.status}</span></div>
+        <div className="account-order-items">{order.items.map(item => { const itemContent = <><span className="account-order-item-image">{item.imageUrl ? <img src={item.imageUrl} alt="" loading="lazy" /> : null}</span><span>{item.quantity} × {item.productName}</span></>; return item.publicId && item.isActive ? <Link className="account-order-item" href={`/product/${item.publicId}`} key={item.id}>{itemContent}</Link> : <div className="account-order-item" key={item.id}>{itemContent}</div>; })}</div>
+        <div className="account-order-footer"><b>{formatINR(order.total)}</b>{["new", "confirmed", "packed"].includes(order.status) && <button className="button button-outline cancel-order-button" disabled={cancelOrder.isPending} onClick={() => requestCancellation(order.id)}>{cancelOrder.isPending ? "Cancelling…" : "Cancel order"}</button>}</div>
+      </article>)}</div> : <div className="account-empty"><span className="account-empty-icon"><ShoppingBag size={25} /></span><h3>No orders yet</h3><p>Looks like you haven’t placed any orders yet.<br />Start exploring the collection!</p><Link className="account-shop-button" href="/">Start Shopping</Link></div>}
+    </section>
+  </div></AccountShell>;
   const isAuthMode = mode === "login" || mode === "register";
   return <AccountShell hideHeader><section className="account-panel account-auth-panel">
     <div className="account-auth-heading"><h1>{mode === "register" ? "Create your account" : mode === "forgot" ? "Reset your password" : "Welcome back"}</h1><p>{mode === "register" ? "Save your orders and follow their progress in one place." : mode === "forgot" ? "We’ll send a secure reset link if the email matches an account." : "Sign in to see your Little Bazaar orders."}</p></div>
@@ -47,8 +67,9 @@ export default function Account() {
   </section></AccountShell>;
 }
 
-function AccountShell({ children, hideHeader = false }: { children: React.ReactNode; hideHeader?: boolean }) {
-  return <div className={`account-page ${hideHeader ? "account-page-auth" : ""}`}>{!hideHeader && <header className="account-top"><Link href="/" className="brand-lockup"><span className="brand-mark"><i /><i /><i /><i /></span><span className="brand-name">little bazaar<span>.</span></span></Link><Link href="/" className="account-back">Back to shop</Link></header>}<main>{children}</main></div>;
+function AccountShell({ children, hideHeader = false, dashboard = false }: { children: React.ReactNode; hideHeader?: boolean; dashboard?: boolean }) {
+  const pageClass = dashboard ? "account-page-dashboard" : hideHeader ? "account-page-auth" : "";
+  return <div className={`account-page ${pageClass}`}>{!hideHeader && <header className="account-top"><Link href="/" className="brand-lockup"><span className="brand-mark"><i /><i /><i /><i /></span><span className="brand-name">little bazaar<span>.</span></span></Link><Link href="/" className="account-back">Back to shop</Link></header>}<main>{children}</main></div>;
 }
 function LoginForm({ onSuccess, onForgotPassword }: { onSuccess: () => void; onForgotPassword: () => void }) {
   const [email, setEmail] = useState("");
