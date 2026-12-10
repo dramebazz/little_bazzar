@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "wouter";
-import { Clock3, Eye, EyeOff, LogOut, Package, ShoppingBag } from "lucide-react";
+import { Eye, EyeOff, LogOut, ShoppingBag } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { formatINR } from "@/lib/shop";
@@ -36,15 +36,15 @@ export default function Account() {
   if (mode === "reset" && resetToken) return <AccountShell hideHeader><section className="account-panel account-auth-panel"><div className="account-auth-heading"><span className="eyebrow">YOUR ACCOUNT</span><h1>Choose a new password</h1><p>Set a new password for your Little Bazaar account.</p></div><ResetPasswordForm token={resetToken} onSuccess={() => { window.history.replaceState({}, "", "/account"); setMode("login"); toast.success("Your password has been reset. Please sign in."); }} /><button className="account-auth-back" onClick={() => { window.history.replaceState({}, "", "/account"); setMode("login"); }}>Back to sign in</button></section></AccountShell>;
   if (dashboard.isLoading) return <AccountShell><div className="account-panel account-state-panel">Checking your account…</div></AccountShell>;
   if (dashboard.isError) return <AccountShell><section className="account-panel account-load-error"><h2>We couldn’t check your account</h2><p>Please try again. Your account data is safe.</p><button className="button button-primary" onClick={() => void dashboard.refetch()}>Try again</button></section></AccountShell>;
-  if (dashboard.data) return <AccountShell dashboard hideHeader><div className="account-dashboard-layout">
+  if (dashboard.data) return <AccountShell dashboard><div className="account-dashboard-layout">
     <header className="account-dashboard-profile">
       <span className="account-dashboard-avatar" aria-hidden="true">{dashboard.data.name.trim().charAt(0).toUpperCase()}</span>
       <div className="account-dashboard-identity"><h1>{dashboard.data.name}</h1><p>{dashboard.data.email}</p></div>
       <button className="account-dashboard-logout" disabled={logout.isPending} onClick={() => logout.mutate()}><LogOut size={15} />{logout.isPending ? "Logging out…" : "Logout"}</button>
     </header>
     <section className="account-summary-grid" aria-label="Order summary">
-      <article className="account-stat-card"><span className="account-stat-icon account-stat-icon-blue"><Package size={19} /></span><div><span>Total Orders</span><strong>{recentOrders.length}</strong></div></article>
-      <article className="account-stat-card"><span className="account-stat-icon account-stat-icon-pink"><Clock3 size={19} /></span><div><span>In Progress</span><strong>{activeOrders}</strong></div></article>
+      <article className="account-stat-card"><div><span>Total Orders</span><strong>{recentOrders.length}</strong></div></article>
+      <article className="account-stat-card"><div><span>In Progress</span><strong>{activeOrders}</strong></div></article>
     </section>
     <section className="account-recent-panel">
       <header className="account-recent-header"><h2>Recent Orders</h2><Link href="/">Shop More</Link></header>
