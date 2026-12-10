@@ -16,7 +16,7 @@ export default function Home() {
     return () => window.clearTimeout(timer);
   }, [search]);
   const products = trpc.shop.catalog.useInfiniteQuery(
-    { search: debouncedSearch || undefined, category: category === "All" ? undefined : category, limit: 12 },
+    { search: debouncedSearch || undefined, category: category === "All" ? undefined : category, limit: 4 },
     { getNextPageParam: lastPage => lastPage.nextCursor },
   );
   const productItems = products.data?.pages.flatMap(page => page.items);
@@ -60,7 +60,7 @@ export default function Home() {
         </div>
         {products.isLoading ? <div className="product-grid">{Array.from({ length: 4 }, (_, index) => <div className="product-skeleton" key={index} />)}</div> : products.isError ? <div className="catalog-empty"><PackageOpen size={28} /><h3>We couldn't load the collection</h3><p>Please try again in a moment.</p><button className="button button-outline" onClick={() => void products.refetch()}>Try again</button></div> : productItems?.length ? <><div className="product-grid">{productItems.map((product, index) => <article className="product-card" key={product.id}>
           <Link href={`/product/${product.publicId}`} className="product-image-link">
-            <div className={`product-image-frame tone-${index % 4}`}><img src={product.imageUrl} alt={product.name} loading="lazy" /><span className="product-image-heart"><Heart size={15} /></span>{product.stock < 1 && <span className="sold-out">Sold out</span>}</div>
+            <div className={`product-image-frame tone-${index % 4}`}><img src={product.imageUrl} alt={product.name} loading={index < 4 ? "eager" : "lazy"} fetchPriority={index === 0 ? "high" : "auto"} decoding="async" /><span className="product-image-heart"><Heart size={15} /></span>{product.stock < 1 && <span className="sold-out">Sold out</span>}</div>
           </Link>
           <div className="product-card-body"><div className="product-category">{product.category}</div><Link href={`/product/${product.publicId}`} className="product-title">{product.name}</Link><div className="product-card-bottom"><strong>{formatINR(product.price)}</strong><button className="add-round" disabled={product.stock < 1} onClick={() => { if (product.options.length || product.colors.length) { window.location.href = `/product/${product.publicId}`; return; } add(product); setAddedProductId(product.id); }} aria-label={`Add ${product.name} to bag`}>{product.options.length || product.colors.length ? <ArrowUpRight size={15} /> : "+"}</button></div><small className="stock-hint">{product.stock > 0 ? `${product.stock} available` : "Currently unavailable"}</small></div>
         </article>)}</div>{products.hasNextPage && <div className="catalog-load-more"><button className="button button-outline" onClick={() => void products.fetchNextPage()} disabled={products.isFetchingNextPage}>{products.isFetchingNextPage ? "Loading more…" : "Load more products"}</button></div>}</> : <div className="catalog-empty"><div className="empty-parcel"><Sparkles size={25} /><PackageOpen size={33} /></div><span className="eyebrow">A LITTLE SPACE FOR SOMETHING NEW</span><h3>{search ? "No finds just yet" : category !== "All" ? `Nothing in ${category} right now` : "We’re getting the shelves ready"}</h3><p>{search ? "Try another search and see what turns up." : "Our shop is being stocked with lovely finds. Check back soon."}</p>{search && <button className="text-button" onClick={() => setSearch("")}>Clear search</button>}</div>}

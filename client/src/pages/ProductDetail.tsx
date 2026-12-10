@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "wouter";
 import { ArrowLeft, ArrowRight, PackageOpen } from "lucide-react";
 import { AddToCartPrompt, StoreFooter, StoreHeader } from "@/components/Storefront";
@@ -62,13 +62,15 @@ export default function ProductDetail() {
   const publicId = params.publicId ?? "";
   const productQuery = trpc.shop.product.useQuery({ publicId }, { enabled: /^[A-Za-z0-9]{12}$/.test(publicId), staleTime: 60_000 });
   const product = productQuery.data;
-  const relatedQuery = trpc.shop.catalog.useQuery(
-    { category: product?.category, limit: 5 },
-    { enabled: Boolean(product?.category), staleTime: 60_000 },
-  );
   const [selectedOption, setSelectedOption] = useState("");
   const [selectedColor, setSelectedColor] = useState("");
   const [activeMedia, setActiveMedia] = useState(0);
+  const [relatedVisible, setRelatedVisible] = useState(false);
+  const relatedRef = useRef<HTMLElement | null>(null);
+  const relatedQuery = trpc.shop.catalog.useQuery(
+    { category: product?.category, limit: 4 },
+    { enabled: Boolean(product?.category && relatedVisible), staleTime: 60_000 },
+  );
   const { add, lines, setQuantity } = useCart();
   const [added, setAdded] = useState(false);
   const cartLine = product ? lines.find(line => line.id === product.id && line.option === (selectedOption || undefined) && line.color === (selectedColor || undefined)) : undefined;
@@ -100,7 +102,25 @@ export default function ProductDetail() {
     setActiveMedia(0);
     setSelectedOption("");
     setSelectedColor("");
+    setRelatedVisible(false);
   }, [publicId]);
+
+  useEffect(() => {
+    const section = relatedRef.current;
+    if (!product || !section || relatedVisible) return;
+    if (typeof IntersectionObserver === "undefined") {
+      setRelatedVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry?.isIntersecting) {
+        setRelatedVisible(true);
+        observer.disconnect();
+      }
+    }, { rootMargin: "100px 0px" });
+    observer.observe(section);
+    return () => observer.disconnect();
+  }, [product, relatedVisible]);
 
   return <div className="shop-page product-page-shell"><StoreHeader /><main className="detail-main">
     <nav className="detail-breadcrumb" aria-label="Breadcrumb">
@@ -125,11 +145,11 @@ export default function ProductDetail() {
         <p className="detail-payment">Cash on delivery · Pay when your order arrives</p>
       </div>
     </div>}
-    {!productQuery.isLoading && !productQuery.isError && product && <section className="detail-related" aria-label="Related products"><div className="detail-related-heading"><div><span className="eyebrow">MORE TO EXPLORE</span><h2>Related products</h2></div><Link href="/#shop">View all <ArrowRight size={14} /></Link></div>
-      {relatedQuery.isLoading ? <div className="detail-related-message">Finding more lovely pieces…</div> : relatedQuery.isError ? <div className="detail-related-message">We couldn't load related products. <button type="button" onClick={() => void relatedQuery.refetch()}>Try again</button></div> : relatedProducts.length > 0 ? <div className="detail-related-grid">{relatedProducts.map((item, index) => {
+    {!productQuery.isLoading && !productQuery.isError && product && <section ref={relatedRef} className="detail-related" aria-label="Related products"><div className="detail-related-heading"><div><span className="eyebrow">MORE TO EXPLORE</span><h2>Related products</h2></div><Link href="/#shop">View all <ArrowRight size={14} /></Link></div>
+      {relatedVisible && (relatedQuery.isLoading ? <div className="detail-related-message">Finding more lovely pieces…</div> : relatedQuery.isError ? <div className="detail-related-message">We couldn't load related products. <button type="button" onClick={() => void relatedQuery.refetch()}>Try again</button></div> : relatedProducts.length > 0 ? <div className="detail-related-grid">{relatedProducts.map((item, index) => {
         const content = <><div className={`detail-related-image tone-${index % 4}`}><img src={item.imageUrl} alt={item.name} loading="lazy" /></div><span>{item.category}</span><strong>{item.name}</strong><b>{formatINR(item.price)}</b></>;
         return item.publicId ? <Link className="detail-related-card" href={`/product/${item.publicId}`} key={item.id}>{content}</Link> : <div className="detail-related-card" key={item.id}>{content}</div>;
-      })}</div> : <div className="detail-related-message">No related products are available yet.</div>}
+      })}</div> : <div className="detail-related-message">No related products are available yet.</div>)}
     </section>}
     {added && product && cartLine && <AddToCartPrompt onClose={() => setAdded(false)} />}
   </main><StoreFooter /></div>;
