@@ -3,19 +3,7 @@ import { randomBytes } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { getDb } from "./db";
 import { orderItems, orders, products } from "../drizzle/schema";
-import type { CatalogProduct } from "./shopTypes.js";
-import type { ProductInput } from "./shopTypes.js";
-
-export type CheckoutInput = {
-  customerName: string;
-  phone: string;
-  email?: string;
-  address: string;
-  city: string;
-  pincode: string;
-  notes?: string;
-  items: { productId: number; quantity: number; option?: string }[];
-};
+import type { CatalogProduct, CheckoutInput, ProductInput } from "./shopTypes.js";
 
 function database() {
   return getDb().then(db => {
@@ -53,6 +41,7 @@ export function shapeProduct(product: typeof products.$inferSelect) {
     images: parseImages(product.images ?? "[]", product.imageUrl),
     videoUrl: product.videoUrl ?? null,
     options: parseOptions(product.options),
+    colors: parseOptions(product.colors ?? "[]"),
   };
 }
 
@@ -63,12 +52,12 @@ export async function listCatalog(search?: string, category?: string, limit = 12
   if (search) filters.push(like(products.name, `%${search}%`));
   const rows = await db.select({
     id: products.id, name: products.name, category: products.category, imageUrl: products.imageUrl,
-    price: products.price, stock: products.stock, options: products.options,
+    price: products.price, stock: products.stock, options: products.options, colors: products.colors,
   }).from(products).where(and(...filters)).orderBy(desc(products.createdAt)).limit(limit + 1).offset(cursor);
   const hasMore = rows.length > limit;
   const page = hasMore ? rows.slice(0, limit) : rows;
   return {
-    items: page.map(({ options, ...product }) => ({ ...product, publicId: undefined, options: parseOptions(options) })),
+    items: page.map(({ options, colors, ...product }) => ({ ...product, publicId: undefined, options: parseOptions(options), colors: parseOptions(colors ?? "[]") })),
     nextCursor: hasMore ? cursor + limit : undefined,
   };
 }
@@ -107,6 +96,7 @@ export async function saveProduct(input: ProductInput & { id?: number }) {
     price: input.price,
     stock: input.stock,
     options: serializeOptions(input.options),
+    colors: serializeOptions(input.colors ?? []),
   };
   if (input.id) {
     await db.update(products).set(values).where(eq(products.id, input.id));
@@ -162,13 +152,20 @@ export async function placeOrder(input: CheckoutInput) {
         throw new TRPCError({ code: "BAD_REQUEST", message: `Please choose an available option for ${product.name}.` });
       }
       if (options.length === 0 && item.option) throw new TRPCError({ code: "BAD_REQUEST", message: `Please refresh your bag and try ${product.name} again.` });
+      const colors = parseOptions(product.colors ?? "[]");
+      if (colors.length > 0 && (!item.color || !colors.includes(item.color))) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: `Please choose an available color for ${product.name}.` });
+      }
+      if (colors.length === 0 && item.color) throw new TRPCError({ code: "BAD_REQUEST", message: `Please refresh your bag and try ${product.name} again.` });
+      const selectedOption = [item.option && `Option: ${item.option}`, item.color && `Color: ${item.color}`].filter(Boolean).join(" · ");
+      if (selectedOption.length > 255) throw new TRPCError({ code: "BAD_REQUEST", message: "The selected product options are too long." });
       return {
         orderId: 0,
         productId: product.id,
         productName: product.name,
         unitPrice: product.price,
         quantity: item.quantity,
-        selectedOption: item.option ?? null,
+        selectedOption: selectedOption || null,
       };
     });
     const total = lines.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);

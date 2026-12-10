@@ -29,6 +29,7 @@ const productInput = z.object({
   price: z.number().int().positive().max(10_000_000),
   stock: z.number().int().min(0).max(1_000_000),
   options: z.array(z.string().trim().min(1).max(255)).max(50),
+  colors: z.array(z.string().trim().min(1).max(100)).max(30).optional(),
 }).superRefine((input, context) => {
   if ((input.images ?? [input.imageUrl]).reduce((total, image) => total + image.length, 0) > 7_000_000) {
     context.addIssue({ code: "custom", path: ["images"], message: "Product photos must total 7 MB or less." });
@@ -56,7 +57,7 @@ export const shopRouter = router({
     city: z.string().trim().min(2).max(120),
     pincode: z.string().trim().min(4).max(20),
     notes: z.string().trim().max(2000).optional(),
-    items: z.array(z.object({ productId: z.number().int().positive(), quantity: z.number().int().min(1).max(99), option: z.string().max(255).optional() })).min(1).max(50),
+    items: z.array(z.object({ productId: z.number().int().positive(), quantity: z.number().int().min(1).max(99), option: z.string().max(255).optional(), color: z.string().trim().min(1).max(100).optional() })).min(1).max(50),
   })).mutation(({ input, ctx }) => {
     if (!ctx.customer) throw new TRPCError({ code: "UNAUTHORIZED", message: "Please sign in before placing an order." });
     if (normalizeCustomerEmail(input.email) !== ctx.customer.email) {

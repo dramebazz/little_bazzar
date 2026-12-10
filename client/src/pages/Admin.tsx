@@ -122,6 +122,7 @@ export default function Admin() {
       videoUrl: String(form.get("videoUrl") ?? "").trim() || undefined,
       description: String(form.get("description") ?? ""),
       options: String(form.get("options") ?? "").split("\n").map(option => option.trim()).filter(Boolean),
+      colors: String(form.get("colors") ?? "").split("\n").map(color => color.trim()).filter(Boolean),
     });
   }
 
@@ -209,7 +210,8 @@ function ProductEditor({ product, images: editorImages, setImages: setEditorImag
       {editorImages.length > 0 && <div className="product-photo-previews">{editorImages.map((image, index) => <div className="image-preview" key={`${index}-${image.slice(0, 24)}`}><img src={image} alt={`Product photo ${index + 1}`} /><span>{index === 0 ? "Main photo" : `Photo ${index + 1}`}</span><button type="button" onClick={() => setEditorImages(current => current.filter((_, photoIndex) => photoIndex !== index))} aria-label={`Remove photo ${index + 1}`}><X size={14} /></button></div>)}</div>}
       <label>Product video URL <small>(optional · YouTube, Vimeo or direct MP4/WEBM/OGG link)</small><input name="videoUrl" type="url" maxLength={2048} defaultValue={product?.videoUrl ?? ""} placeholder="https://youtu.be/..." /></label>
       <label>Description<textarea name="description" rows={3} required minLength={5} defaultValue={product?.description ?? ""} placeholder="A few helpful details for shoppers" /></label>
-      <label>Options <small>(optional, one per line)</small><textarea name="options" rows={3} defaultValue={product?.options.join("\n") ?? ""} placeholder={"Small\nMedium\nLarge"} /><span className="field-help">Add sizes, colours or other choices customers can select.</span></label>
+      <label>Size / options <small>(optional, one per line)</small><textarea name="options" rows={3} defaultValue={product?.options.join("\n") ?? ""} placeholder={"Small\nMedium\nLarge"} /><span className="field-help">Add the sizes or options customers can select.</span></label>
+      <label>Colors <small>(optional, one per line)</small><textarea name="colors" rows={3} defaultValue={product?.colors?.join("\n") ?? ""} placeholder={"Black\nWhite\nBlue"} /><span className="field-help">For one photo per color, keep the color order the same as the photo order.</span></label>
       <div className="editor-footer"><button type="button" className="button button-outline" onClick={onClose}>Cancel</button><button type="submit" className="button button-primary" disabled={pending}>{pending ? "Saving…" : product ? "Save changes" : "Add to storefront"}</button></div>
     </form>
   </section></div>;

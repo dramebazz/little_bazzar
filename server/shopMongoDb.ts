@@ -6,7 +6,7 @@ import type { CatalogProduct, CheckoutInput, OrderStatus, ProductInput } from ".
 export type ProductRecord = {
   id: number; publicId?: string; name: string; description: string; category: string; imageUrl: string;
   images?: string[]; videoUrl?: string | null;
-  price: number; stock: number; options: string[]; isActive: boolean; createdAt: Date; updatedAt: Date;
+  price: number; stock: number; options: string[]; colors?: string[]; isActive: boolean; createdAt: Date; updatedAt: Date;
 };
 export type OrderItemRecord = {
   id: number; orderId: number; productId: number | null; productName: string; unitPrice: number;
@@ -44,7 +44,7 @@ type CustomerSignInLinkDoc = {
   createdAt: Date;
 };
 export type ShopOrderStatus = OrderStatus;
-type ProductDoc = Omit<ProductRecord, "options"> & { options: string[] };
+type ProductDoc = Omit<ProductRecord, "options" | "colors"> & { options: string[]; colors?: string[] };
 type OrderDoc = OrderRecord & { items: OrderItemRecord[] };
 const PUBLIC_ID_ALPHABET = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 function createPublicId() {
@@ -129,6 +129,7 @@ function productShape(doc: ProductDoc): ProductRecord {
     images: images.length ? images : [doc.imageUrl],
     videoUrl: typeof doc.videoUrl === "string" ? doc.videoUrl : null,
     options: Array.isArray(doc.options) ? doc.options.filter((x): x is string => typeof x === "string") : [],
+    colors: Array.isArray(doc.colors) ? doc.colors.filter((x): x is string => typeof x === "string") : [],
   };
 }
 function cleanOptions(options: string[]) { return options.map(option => option.trim()).filter(Boolean); }
@@ -141,7 +142,7 @@ export async function listCatalog(search?: string, category?: string, limit = 12
   const filter: Document = { isActive: true };
   if (category && category !== "All") filter.category = category;
   if (search) filter.name = { $regex: search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" };
-  const rows = await products.find(filter, { projection: { _id: 0, id: 1, publicId: 1, name: 1, category: 1, imageUrl: 1, price: 1, stock: 1, options: 1 } }).sort({ createdAt: -1 }).skip(cursor).limit(limit + 1).toArray();
+  const rows = await products.find(filter, { projection: { _id: 0, id: 1, publicId: 1, name: 1, category: 1, imageUrl: 1, price: 1, stock: 1, options: 1, colors: 1 } }).sort({ createdAt: -1 }).skip(cursor).limit(limit + 1).toArray();
   const hasMore = rows.length > limit;
   if (hasMore) rows.pop();
   await Promise.all(rows.map(async row => {
@@ -155,6 +156,7 @@ export async function listCatalog(search?: string, category?: string, limit = 12
     id: row.id, publicId: row.publicId, name: row.name, category: row.category,
     imageUrl: row.imageUrl, price: row.price, stock: row.stock,
     options: Array.isArray(row.options) ? row.options.filter((option): option is string => typeof option === "string") : [],
+    colors: Array.isArray(row.colors) ? row.colors.filter((color): color is string => typeof color === "string") : [],
   }));
   return { items, nextCursor: hasMore ? cursor + limit : undefined };
 }
@@ -288,7 +290,7 @@ export async function saveProduct(input: ProductInput & { id?: number }) {
   const values = {
     name: input.name.trim(), description: input.description.trim(), category: input.category.trim(),
     imageUrl: images[0]!.trim(), images: images.map(image => image.trim()), videoUrl: input.videoUrl?.trim() || null,
-    price: input.price, stock: input.stock, options: cleanOptions(input.options), updatedAt: now,
+    price: input.price, stock: input.stock, options: cleanOptions(input.options), colors: cleanOptions(input.colors ?? []), updatedAt: now,
   };
   if (input.id) {
     const result = await products.findOneAndUpdate({ id: input.id }, { $set: values }, { returnDocument: "after" });
@@ -335,7 +337,12 @@ export async function placeOrder(input: CheckoutInput) {
         if (product.stock < quantity) throw new TRPCError({ code: "BAD_REQUEST", message: `${product.name} does not have enough stock for that quantity.` });
         if (product.options.length > 0 && (!line.option || !product.options.includes(line.option))) throw new TRPCError({ code: "BAD_REQUEST", message: `Please choose an available option for ${product.name}.` });
         if (product.options.length === 0 && line.option) throw new TRPCError({ code: "BAD_REQUEST", message: `Please refresh your bag and try ${product.name} again.` });
-        return { productId: product.id, productName: product.name, unitPrice: product.price, quantity: line.quantity, selectedOption: line.option ?? null };
+        const colors = product.colors ?? [];
+        if (colors.length > 0 && (!line.color || !colors.includes(line.color))) throw new TRPCError({ code: "BAD_REQUEST", message: `Please choose an available color for ${product.name}.` });
+        if (colors.length === 0 && line.color) throw new TRPCError({ code: "BAD_REQUEST", message: `Please refresh your bag and try ${product.name} again.` });
+        const selectedOption = [line.option && `Option: ${line.option}`, line.color && `Color: ${line.color}`].filter(Boolean).join(" · ");
+        if (selectedOption.length > 255) throw new TRPCError({ code: "BAD_REQUEST", message: "The selected product options are too long." });
+        return { productId: product.id, productName: product.name, unitPrice: product.price, quantity: line.quantity, selectedOption: selectedOption || null };
       });
       // Conditional decrements prevent overselling; transaction aborts all stock changes if any line races.
       for (const [productId, quantity] of quantities) {

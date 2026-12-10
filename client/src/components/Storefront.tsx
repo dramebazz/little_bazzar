@@ -88,7 +88,7 @@ function CartDrawer({ onClose, startCheckout }: { onClose: () => void; startChec
       city: String(form.get("city") ?? ""),
       pincode: String(form.get("pincode") ?? ""),
       notes: String(form.get("notes") ?? ""),
-      items: cart.lines.map(line => ({ productId: line.id, quantity: line.quantity, option: line.option })),
+      items: cart.lines.map(line => ({ productId: line.id, quantity: line.quantity, option: line.option, color: line.color })),
     });
   }
 
@@ -106,11 +106,11 @@ function CartDrawer({ onClose, startCheckout }: { onClose: () => void; startChec
         <button className="button button-primary full" type="submit" disabled={placeOrder.isPending}>{placeOrder.isPending ? "Placing your order…" : `Place order · ${formatINR(cart.total)}`}</button>
         <button type="button" className="text-button full" onClick={() => setCheckout(false)}>Back to bag</button>
       </form> : <>
-        <div className="cart-lines">{cart.lines.map(line => <div className="cart-line" key={`${line.id}-${line.option ?? ""}`}>
+        <div className="cart-lines">{cart.lines.map(line => <div className="cart-line" key={`${line.id}-${line.option ?? ""}-${line.color ?? ""}`}>
           <img src={line.imageUrl} alt="" />
-          <div className="cart-line-info"><Link href={`/product/${line.id}`} onClick={onClose}>{line.name}</Link>{line.option && <small>{line.option}</small>}<strong>{formatINR(line.price)}</strong>
-            <div className="quantity-stepper"><button onClick={() => line.quantity === 1 ? cart.remove(line.id, line.option) : cart.setQuantity(line.id, line.option, line.quantity - 1)} aria-label="Decrease quantity">−</button><span>{line.quantity}</span><button disabled={line.quantity >= line.stock} onClick={() => cart.setQuantity(line.id, line.option, line.quantity + 1)} aria-label="Increase quantity">+</button></div>
-          </div><button className="remove-line" onClick={() => cart.remove(line.id, line.option)} aria-label={`Remove ${line.name}`}>×</button>
+          <div className="cart-line-info"><Link href={`/product/${line.id}`} onClick={onClose}>{line.name}</Link>{(line.option || line.color) && <small>{[line.option && `Option: ${line.option}`, line.color && `Color: ${line.color}`].filter(Boolean).join(" · ")}</small>}<strong>{formatINR(line.price)}</strong>
+            <div className="quantity-stepper"><button onClick={() => line.quantity === 1 ? cart.remove(line.id, line.option, line.color) : cart.setQuantity(line.id, line.option, line.color, line.quantity - 1)} aria-label="Decrease quantity">−</button><span>{line.quantity}</span><button disabled={line.quantity >= line.stock} onClick={() => cart.setQuantity(line.id, line.option, line.color, line.quantity + 1)} aria-label="Increase quantity">+</button></div>
+          </div><button className="remove-line" onClick={() => cart.remove(line.id, line.option, line.color)} aria-label={`Remove ${line.name}`}>×</button>
         </div>)}</div>
         <div className="cart-bottom"><div className="subtotal"><span>Subtotal</span><strong>{formatINR(cart.total)}</strong></div><p>Delivery arrangements will be confirmed with you.</p><button className="button button-primary full" disabled={customer.isLoading} onClick={() => { if (customer.data) setCheckout(true); else setLocation("/account?mode=register"); }}>{customer.isLoading ? "Checking account…" : "Continue to checkout"} <span>→</span></button><button className="text-button full" onClick={onClose}>Keep browsing</button></div>
       </>}

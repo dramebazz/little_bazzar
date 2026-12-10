@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   saveProduct: vi.fn(),
+  placeOrder: vi.fn(),
   updateOrderStatus: vi.fn(),
   deleteCancelledOrder: vi.fn(),
 }));
@@ -11,7 +12,7 @@ vi.mock("./shopDb.js", () => mocks);
 import { shopRouter } from "./shopRouter.js";
 import type { TrpcContext } from "./_core/context.js";
 
-function caller(isAdmin = true) {
+function caller(isAdmin = true, customerEmail: string | null = null) {
   return shopRouter.createCaller({
     req: { headers: {} },
     res: {},
@@ -26,13 +27,14 @@ function caller(isAdmin = true) {
       updatedAt: new Date(),
       lastSignedIn: new Date(),
     } : null,
-    customer: null,
+    customer: customerEmail ? { email: customerEmail } : null,
   } as unknown as TrpcContext);
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.saveProduct.mockResolvedValue({ success: true });
+  mocks.placeOrder.mockResolvedValue({ success: true });
   mocks.updateOrderStatus.mockResolvedValue({ success: true });
   mocks.deleteCancelledOrder.mockResolvedValue({ success: true });
 });
@@ -49,9 +51,10 @@ describe("admin shop controls", () => {
       price: 799,
       stock: 5,
       options: [],
+      colors: ["White", "Black"],
     });
 
-    expect(mocks.saveProduct).toHaveBeenCalledOnce();
+    expect(mocks.saveProduct).toHaveBeenCalledWith(expect.objectContaining({ colors: ["White", "Black"] }));
   });
 
   it("rejects unsupported product video URLs", async () => {
@@ -81,5 +84,36 @@ describe("admin shop controls", () => {
     await expect(caller(false).admin.deleteOrder({ id: 12 })).rejects.toMatchObject({ code: "FORBIDDEN" });
     await caller().admin.deleteOrder({ id: 12 });
     expect(mocks.deleteCancelledOrder).toHaveBeenCalledWith(12);
+  });
+});
+
+describe("customer product variants", () => {
+  it("forwards the selected color with a customer order", async () => {
+    await caller(false, "buyer@example.com").placeOrder({
+      customerName: "A Bazaar Customer",
+      phone: "9876543210",
+      email: "buyer@example.com",
+      address: "12 Market Road",
+      city: "Jaipur",
+      pincode: "302001",
+      items: [{ productId: 7, quantity: 1, option: "M", color: "Blue" }],
+    });
+
+    expect(mocks.placeOrder).toHaveBeenCalledWith(expect.objectContaining({
+      items: [{ productId: 7, quantity: 1, option: "M", color: "Blue" }],
+    }));
+  });
+
+  it("rejects an empty selected color", async () => {
+    await expect(caller(false, "buyer@example.com").placeOrder({
+      customerName: "A Bazaar Customer",
+      phone: "9876543210",
+      email: "buyer@example.com",
+      address: "12 Market Road",
+      city: "Jaipur",
+      pincode: "302001",
+      items: [{ productId: 7, quantity: 1, color: " " }],
+    })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(mocks.placeOrder).not.toHaveBeenCalled();
   });
 });

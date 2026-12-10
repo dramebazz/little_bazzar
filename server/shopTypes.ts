@@ -8,6 +8,7 @@ export type ProductInput = {
   price: number;
   stock: number;
   options: string[];
+  colors?: string[];
 };
 
 export type CatalogProduct = {
@@ -19,6 +20,7 @@ export type CatalogProduct = {
   price: number;
   stock: number;
   options: string[];
+  colors: string[];
 };
 
 export type CheckoutInput = {
@@ -29,7 +31,7 @@ export type CheckoutInput = {
   city: string;
   pincode: string;
   notes?: string;
-  items: { productId: number; quantity: number; option?: string }[];
+  items: { productId: number; quantity: number; option?: string; color?: string }[];
 };
 
 export type OrderStatus = "new" | "confirmed" | "packed" | "shipped" | "delivered" | "cancelled";

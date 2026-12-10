@@ -23,6 +23,7 @@ export const products = mysqlTable("products", {
   price: int("price").notNull(),
   stock: int("stock").default(0).notNull(),
   options: text("options").notNull(),
+  colors: longtext("colors"),
   isActive: boolean("isActive").default(true).notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
