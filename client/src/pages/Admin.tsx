@@ -17,33 +17,37 @@ function isForbidden(error: unknown) {
   return error instanceof TRPCClientError && error.data?.code === "FORBIDDEN";
 }
 
+async function compressProductImage(source: string) {
+  const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const element = new Image();
+    element.onload = () => resolve(element);
+    element.onerror = () => reject(new Error("Could not process the image."));
+    element.src = source;
+  });
+  let scale = Math.min(1, 1000 / Math.max(image.naturalWidth, image.naturalHeight));
+  let quality = 0.76;
+  const canvas = document.createElement("canvas");
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Could not process the image.");
+  for (let attempt = 0; attempt < 14; attempt += 1) {
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const result = canvas.toDataURL("image/jpeg", quality);
+    if (result.length <= 180_000) return result;
+    if (quality > 0.52) quality -= 0.12;
+    else {
+      scale *= 0.8;
+      quality = 0.72;
+    }
+  }
+  throw new Error("This photo could not be compressed enough. Choose a smaller image.");
+}
+
 async function readProductImage(file: File) {
   const objectUrl = URL.createObjectURL(file);
   try {
-    const image = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const element = new Image();
-      element.onload = () => resolve(element);
-      element.onerror = () => reject(new Error("Could not process the image."));
-      element.src = objectUrl;
-    });
-    let scale = Math.min(1, 1200 / Math.max(image.naturalWidth, image.naturalHeight));
-    let quality = 0.82;
-    const canvas = document.createElement("canvas");
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("Could not process the image.");
-    for (let attempt = 0; attempt < 12; attempt += 1) {
-      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-      context.drawImage(image, 0, 0, canvas.width, canvas.height);
-      const result = canvas.toDataURL("image/jpeg", quality);
-      if (result.length <= 650_000) return result;
-      if (quality > 0.55) quality -= 0.1;
-      else {
-        scale *= 0.8;
-        quality = 0.78;
-      }
-    }
-    throw new Error("This photo could not be compressed enough. Choose a smaller image.");
+    return await compressProductImage(objectUrl);
   } finally {
     URL.revokeObjectURL(objectUrl);
   }
@@ -56,16 +60,19 @@ export default function Admin() {
   const [section, setSection] = useState<"products" | "orders">("products");
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
+  const [editingProduct, setEditingProduct] = useState<ProductDetails>();
   const [editorImages, setEditorImages] = useState<string[]>([]);
-  const productsQuery = trpc.shop.admin.products.useQuery(undefined, { enabled: auth.isAuthenticated, retry: false });
-  const ordersQuery = trpc.shop.admin.orders.useQuery(undefined, { enabled: auth.isAuthenticated, retry: false });
+  const [compressingImages, setCompressingImages] = useState(false);
+  const [loadingProduct, setLoadingProduct] = useState(false);
+  const productsQuery = trpc.shop.admin.products.useQuery(undefined, { enabled: auth.isAuthenticated, retry: false, refetchInterval: 15_000, refetchIntervalInBackground: false });
+  const ordersQuery = trpc.shop.admin.orders.useQuery(undefined, { enabled: auth.isAuthenticated, retry: false, refetchInterval: 10_000, refetchIntervalInBackground: false });
   const utils = trpc.useUtils();
   const loginAdmin = trpc.auth.loginAdmin.useMutation({
     onSuccess: async () => { setLoginPassword(""); toast.success("You’re signed in to your shop"); await utils.auth.me.invalidate(); },
     onError: error => toast.error(getErrorMessage(error)),
   });
   const saveProduct = trpc.shop.admin.saveProduct.useMutation({
-    onSuccess: async () => { toast.success(editingId ? "Product updated" : "Product added to your shop"); setEditorOpen(false); await Promise.all([utils.shop.admin.products.invalidate(), utils.shop.catalog.invalidate()]); },
+    onSuccess: async () => { toast.success(editingId ? "Product updated" : "Product added to your shop"); setEditorOpen(false); setEditingProduct(undefined); await Promise.all([utils.shop.admin.products.invalidate(), utils.shop.catalog.invalidate()]); },
     onError: error => toast.error(getErrorMessage(error)),
   });
   const setProductVisibility = trpc.shop.admin.setProductVisibility.useMutation({
@@ -77,11 +84,11 @@ export default function Admin() {
     onError: error => toast.error(getErrorMessage(error)),
   });
   const updateStatus = trpc.shop.admin.updateOrderStatus.useMutation({
-    onSuccess: async () => { toast.success("Order status updated"); await utils.shop.admin.orders.invalidate(); },
+    onSuccess: async () => { toast.success("Order status updated"); await Promise.all([utils.shop.admin.orders.invalidate(), utils.customer.dashboard.invalidate(), utils.shop.catalog.invalidate()]); },
     onError: error => toast.error(getErrorMessage(error)),
   });
   const deleteOrder = trpc.shop.admin.deleteOrder.useMutation({
-    onSuccess: async () => { toast.success("Cancelled order deleted"); await utils.shop.admin.orders.invalidate(); },
+    onSuccess: async () => { toast.success("Cancelled order deleted"); await Promise.all([utils.shop.admin.orders.invalidate(), utils.customer.dashboard.invalidate()]); },
     onError: error => toast.error(getErrorMessage(error)),
   });
   const products = productsQuery.data ?? [];
@@ -92,10 +99,26 @@ export default function Admin() {
   const denied = isForbidden(productsQuery.error) || isForbidden(ordersQuery.error);
   const dataError = !denied && (productsQuery.error || ordersQuery.error);
 
-  function openEditor(product?: NonNullable<typeof productsQuery.data>[number]) {
+  async function openEditor(product?: Product) {
+    setEditingProduct(undefined);
     setEditingId(product?.id ?? null);
-    setEditorImages(product?.images?.length ? product.images : product ? [product.imageUrl] : []);
-    setEditorOpen(true);
+    if (!product) {
+      setEditorImages([]);
+      setEditorOpen(true);
+      return;
+    }
+    setLoadingProduct(true);
+    try {
+      const details = await utils.shop.admin.product.fetch({ id: product.id });
+      if (!details) throw new Error("This product is no longer available.");
+      setEditingProduct(details);
+      setEditorImages(details.images?.length ? details.images : [details.imageUrl]);
+      setEditorOpen(true);
+    } catch (error) {
+      toast.error(getErrorMessage(error, "Could not load this product."));
+    } finally {
+      setLoadingProduct(false);
+    }
   }
 
   function onLogin(event: FormEvent<HTMLFormElement>) {
@@ -103,27 +126,37 @@ export default function Admin() {
     loginAdmin.mutate({ email: loginEmail, password: loginPassword });
   }
 
-  function onSave(event: FormEvent<HTMLFormElement>) {
+  async function onSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     if (editorImages.length === 0) {
       toast.error("Please add at least one product photo.");
       return;
     }
-    const images = editorImages;
-    saveProduct.mutate({
-      id: editingId ?? undefined,
-      name: String(form.get("name") ?? ""),
-      category: String(form.get("category") ?? ""),
-      price: Number(form.get("price")),
-      stock: Number(form.get("stock")),
-      imageUrl: images[0]!,
-      images,
-      videoUrl: String(form.get("videoUrl") ?? "").trim() || undefined,
-      description: String(form.get("description") ?? ""),
-      options: String(form.get("options") ?? "").split("\n").map(option => option.trim()).filter(Boolean),
-      colors: String(form.get("colors") ?? "").split("\n").map(color => color.trim()).filter(Boolean),
-    });
+    setCompressingImages(true);
+    try {
+      const images = await Promise.all(editorImages.map(image =>
+        image.startsWith("data:image/") && image.length > 180_000 ? compressProductImage(image) : image,
+      ));
+      setEditorImages(images);
+      saveProduct.mutate({
+        id: editingId ?? undefined,
+        name: String(form.get("name") ?? ""),
+        category: String(form.get("category") ?? ""),
+        price: Number(form.get("price")),
+        stock: Number(form.get("stock")),
+        imageUrl: images[0]!,
+        images,
+        videoUrl: String(form.get("videoUrl") ?? "").trim() || undefined,
+        description: String(form.get("description") ?? ""),
+        options: String(form.get("options") ?? "").split("\n").map(option => option.trim()).filter(Boolean),
+        colors: String(form.get("colors") ?? "").split("\n").map(color => color.trim()).filter(Boolean),
+      });
+    } catch (error) {
+      toast.error(getErrorMessage(error, "Could not compress the product photos."));
+    } finally {
+      setCompressingImages(false);
+    }
   }
 
   return <div className={`admin-page ${auth.isAuthenticated ? "" : "admin-page-gate"}`}>
@@ -147,11 +180,13 @@ export default function Admin() {
         <div className="admin-help"><Store size={16} /> Your store data is saved securely. Hidden products remain in the history of orders they were part of.</div>
       </>}
     </main>
-    {editorOpen && <ProductEditor product={products.find(product => product.id === editingId)} images={editorImages} setImages={setEditorImages} pending={saveProduct.isPending} onClose={() => setEditorOpen(false)} onSave={onSave} />}
+    {loadingProduct && <div className="modal-backdrop" role="status"><div className="admin-loading"><div className="spinner" /> Loading product details…</div></div>}
+    {editorOpen && <ProductEditor product={editingProduct} images={editorImages} setImages={setEditorImages} pending={saveProduct.isPending} compressing={compressingImages} onClose={() => { setEditorOpen(false); setEditingProduct(undefined); }} onSave={onSave} />}
   </div>;
 }
 
 type Product = inferRouterOutputs<AppRouter>["shop"]["admin"]["products"][number];
+type ProductDetails = NonNullable<inferRouterOutputs<AppRouter>["shop"]["admin"]["product"]>;
 
 function ProductList({ products, loading, onEdit, onVisibility, onDelete }: { products: Product[]; loading: boolean; onEdit: (product?: Product) => void; onVisibility: (id: number, isActive: boolean) => void; onDelete: (id: number) => void }) {
   if (loading) return <div className="admin-empty">Loading your products…</div>;
@@ -179,7 +214,7 @@ function OrderList({ orders, loading, onStatus, onDelete }: { orders: AdminOrder
   </article>)}</div>;
 }
 
-function ProductEditor({ product, images: editorImages, setImages: setEditorImages, pending, onClose, onSave }: { product?: Product; images: string[]; setImages: Dispatch<SetStateAction<string[]>>; pending: boolean; onClose: () => void; onSave: (event: FormEvent<HTMLFormElement>) => void }) {
+function ProductEditor({ product, images: editorImages, setImages: setEditorImages, pending, compressing, onClose, onSave }: { product?: ProductDetails; images: string[]; setImages: Dispatch<SetStateAction<string[]>>; pending: boolean; compressing: boolean; onClose: () => void; onSave: (event: FormEvent<HTMLFormElement>) => void }) {
   async function onImageChange(event: ChangeEvent<HTMLInputElement>) {
     const files = Array.from(event.target.files ?? []);
     event.target.value = "";
@@ -212,7 +247,7 @@ function ProductEditor({ product, images: editorImages, setImages: setEditorImag
       <label>Description<textarea name="description" rows={3} required minLength={5} defaultValue={product?.description ?? ""} placeholder="A few helpful details for shoppers" /></label>
       <label>Size / options <small>(optional, one per line)</small><textarea name="options" rows={3} defaultValue={product?.options.join("\n") ?? ""} placeholder={"Small\nMedium\nLarge"} /><span className="field-help">Add the sizes or options customers can select.</span></label>
       <label>Colors <small>(optional, one per line)</small><textarea name="colors" rows={3} defaultValue={product?.colors?.join("\n") ?? ""} placeholder={"Black\nWhite\nBlue"} /><span className="field-help">For one photo per color, keep the color order the same as the photo order.</span></label>
-      <div className="editor-footer"><button type="button" className="button button-outline" onClick={onClose}>Cancel</button><button type="submit" className="button button-primary" disabled={pending}>{pending ? "Saving…" : product ? "Save changes" : "Add to storefront"}</button></div>
+      <div className="editor-footer"><button type="button" className="button button-outline" onClick={onClose}>Cancel</button><button type="submit" className="button button-primary" disabled={pending || compressing}>{compressing ? "Optimizing photos…" : pending ? "Saving…" : product ? "Save changes" : "Add to storefront"}</button></div>
     </form>
   </section></div>;
 }

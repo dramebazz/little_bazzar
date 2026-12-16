@@ -26,7 +26,7 @@ Set these four variables in Vercel **Production** (and in **Preview** if you wan
 | `STORE_ADMIN_EMAIL` | The one email address allowed to manage the shop. |
 | `STORE_ADMIN_PASSWORD_HASH` | Run `pnpm admin:hash-password` in a terminal, then paste the printed hash—not the original password. |
 
-Product photos are compressed and stored with the product document. The admin form accepts up to five JPG, PNG, WEBP, or GIF photos (up to 3 MB each before compression) and an optional HTTPS YouTube, Vimeo, or direct MP4/WEBM/OGG video URL. No separate media-storage service is required. Admins can cancel shipped orders with a reason, but delivered orders cannot be cancelled; cancelling an already-shipped order does not add the item back to stock. Only cancelled orders can be permanently deleted, and their line items are removed with them.
+Product photos are compressed and stored with the product document. Small cached thumbnails are used in catalog, admin, and order views; full product photos load on the detail page. Existing MongoDB and MySQL products get thumbnails generated when those views are next loaded. The admin form accepts up to five JPG, PNG, WEBP, or GIF photos (up to 3 MB each before compression) and an optional HTTPS YouTube, Vimeo, or direct MP4/WEBM/OGG video URL. No separate media-storage service is required. Admins can cancel shipped orders with a reason, but delivered orders cannot be cancelled; cancelling an already-shipped order does not add the item back to stock. Only cancelled orders can be permanently deleted, and their line items are removed with them.
 
 For MySQL deployments, apply the schema changes with `pnpm db:migrate` after setting `DATABASE_URL`.
 

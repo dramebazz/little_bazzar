@@ -25,6 +25,10 @@ export async function listAdminProducts() {
   return (await adapter()).listAdminProducts();
 }
 
+export async function findAdminProduct(id: number) {
+  return (await adapter()).findAdminProduct(id);
+}
+
 export async function saveProduct(input: ProductInput & { id?: number }) {
   return (await adapter()).saveProduct(input);
 }

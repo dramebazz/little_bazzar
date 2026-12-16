@@ -79,6 +79,8 @@ export const shopRouter = router({
       return { key: input.fileName, url: input.data };
     }),
     products: adminProcedure.query(() => shopDb.listAdminProducts()),
+    product: adminProcedure.input(z.object({ id: z.number().int().positive() }))
+      .query(({ input }) => shopDb.findAdminProduct(input.id)),
     saveProduct: adminProcedure.input(productInput).mutation(({ input }) => shopDb.saveProduct(input)),
     setProductVisibility: adminProcedure.input(z.object({ id: z.number().int().positive(), isActive: z.boolean() }))
       .mutation(({ input }) => shopDb.setProductVisibility(input.id, input.isActive)),

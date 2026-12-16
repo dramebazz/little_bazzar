@@ -9,13 +9,14 @@ import { getErrorMessage } from "@/lib/errorMessage";
 type Mode = "login" | "register" | "forgot" | "reset";
 
 export default function Account() {
+  const utils = trpc.useUtils();
   const resetToken = new URLSearchParams(window.location.search).get("resetToken") ?? "";
   const [signInToken] = useState(() => new URLSearchParams(window.location.search).get("signInToken") ?? "");
   const [mode, setMode] = useState<Mode>(() => resetToken ? "reset" : new URLSearchParams(window.location.search).get("mode") === "register" ? "register" : "login");
   const [linkSignInComplete, setLinkSignInComplete] = useState(false);
-  const dashboard = trpc.customer.dashboard.useQuery(undefined, { retry: false, staleTime: 30_000 });
+  const dashboard = trpc.customer.dashboard.useQuery(undefined, { retry: false, refetchInterval: 15_000, refetchIntervalInBackground: false });
   const logout = trpc.customer.logout.useMutation({ onSuccess: () => { void dashboard.refetch(); toast.success("You’re signed out."); } });
-  const cancelOrder = trpc.customer.cancelOrder.useMutation({ onSuccess: () => { void dashboard.refetch(); toast.success("Your order has been cancelled."); }, onError: error => toast.error(getErrorMessage(error)) });
+  const cancelOrder = trpc.customer.cancelOrder.useMutation({ onSuccess: () => { void Promise.all([dashboard.refetch(), utils.shop.catalog.invalidate(), utils.shop.admin.orders.invalidate()]); toast.success("Your order has been cancelled."); }, onError: error => toast.error(getErrorMessage(error)) });
   function requestCancellation(orderId: number) {
     const reason = window.prompt("Why are you cancelling this order?");
     if (reason === null) return;

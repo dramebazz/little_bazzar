@@ -60,7 +60,10 @@ function getProductVideo(url: string): ProductMedia | null {
 export default function ProductDetail() {
   const params = useParams<{ publicId: string }>();
   const publicId = params.publicId ?? "";
-  const productQuery = trpc.shop.product.useQuery({ publicId }, { enabled: /^[A-Za-z0-9]{12}$/.test(publicId), staleTime: 60_000 });
+  const productQuery = trpc.shop.product.useQuery(
+    { publicId },
+    { enabled: /^[A-Za-z0-9]{12}$/.test(publicId), refetchInterval: 15_000, refetchIntervalInBackground: false },
+  );
   const product = productQuery.data;
   const [selectedOption, setSelectedOption] = useState("");
   const [selectedColor, setSelectedColor] = useState("");
@@ -69,7 +72,7 @@ export default function ProductDetail() {
   const relatedRef = useRef<HTMLElement | null>(null);
   const relatedQuery = trpc.shop.catalog.useQuery(
     { category: product?.category, limit: 4 },
-    { enabled: Boolean(product?.category && relatedVisible), staleTime: 60_000 },
+    { enabled: Boolean(product?.category && relatedVisible), refetchInterval: 30_000, refetchIntervalInBackground: false },
   );
   const { add, lines, setQuantity } = useCart();
   const [added, setAdded] = useState(false);

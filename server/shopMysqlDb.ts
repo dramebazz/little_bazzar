@@ -3,7 +3,8 @@ import { randomBytes } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { getDb } from "./db";
 import { orderItems, orders, products } from "../drizzle/schema";
-import type { CatalogProduct, CheckoutInput, ProductInput } from "./shopTypes.js";
+import type { AdminProductSummary, CatalogProduct, CheckoutInput, ProductInput } from "./shopTypes.js";
+import { createProductThumbnail } from "./shopImages.js";
 
 function database() {
   return getDb().then(db => {
@@ -38,6 +39,7 @@ export function shapeProduct(product: typeof products.$inferSelect) {
   return {
     ...product,
     publicId: undefined,
+    thumbnailUrl: product.thumbnailUrl ?? product.imageUrl,
     images: parseImages(product.images ?? "[]", product.imageUrl),
     videoUrl: product.videoUrl ?? null,
     options: parseOptions(product.options),
@@ -52,12 +54,22 @@ export async function listCatalog(search?: string, category?: string, limit = 12
   if (search) filters.push(like(products.name, `%${search}%`));
   const rows = await db.select({
     id: products.id, name: products.name, category: products.category, imageUrl: products.imageUrl,
+    thumbnailUrl: products.thumbnailUrl,
     price: products.price, stock: products.stock, options: products.options, colors: products.colors,
   }).from(products).where(and(...filters)).orderBy(desc(products.createdAt)).limit(limit + 1).offset(cursor);
   const hasMore = rows.length > limit;
   const page = hasMore ? rows.slice(0, limit) : rows;
   return {
-    items: page.map(({ options, colors, ...product }) => ({ ...product, publicId: undefined, options: parseOptions(options), colors: parseOptions(colors ?? "[]") })),
+    items: await Promise.all(page.map(async ({ options, colors, thumbnailUrl: savedThumbnailUrl, ...product }) => {
+      let thumbnailUrl = savedThumbnailUrl;
+      if (!thumbnailUrl) {
+        thumbnailUrl = await createProductThumbnail(product.imageUrl);
+        if (thumbnailUrl !== product.imageUrl) {
+          await db.update(products).set({ thumbnailUrl }).where(eq(products.id, product.id));
+        }
+      }
+      return { ...product, imageUrl: thumbnailUrl, publicId: undefined, options: parseOptions(options), colors: parseOptions(colors ?? "[]") };
+    })),
     nextCursor: hasMore ? cursor + limit : undefined,
   };
 }
@@ -80,8 +92,31 @@ export async function findProduct(_publicId: string) {
 
 export async function listAdminProducts() {
   const db = await database();
-  const rows = await db.select().from(products).orderBy(desc(products.updatedAt));
-  return rows.map(shapeProduct);
+  const rows = await db.select({
+    id: products.id, name: products.name, category: products.category, imageUrl: products.imageUrl,
+    thumbnailUrl: products.thumbnailUrl, price: products.price, stock: products.stock,
+    options: products.options, colors: products.colors, isActive: products.isActive,
+  }).from(products).orderBy(desc(products.updatedAt));
+  return Promise.all(rows.map(async ({ options, colors, ...product }): Promise<AdminProductSummary> => {
+    let thumbnailUrl = product.thumbnailUrl;
+    if (!thumbnailUrl) {
+      thumbnailUrl = await createProductThumbnail(product.imageUrl);
+      if (thumbnailUrl !== product.imageUrl) {
+        await db.update(products).set({ thumbnailUrl }).where(eq(products.id, product.id));
+      }
+    }
+    return {
+      id: product.id, name: product.name, category: product.category,
+      imageUrl: thumbnailUrl, price: product.price, stock: product.stock,
+      options: parseOptions(options), colors: parseOptions(colors ?? "[]"), isActive: product.isActive,
+    };
+  }));
+}
+
+export async function findAdminProduct(id: number) {
+  const db = await database();
+  const [product] = await db.select().from(products).where(eq(products.id, id)).limit(1);
+  return product ? shapeProduct(product) : null;
 }
 
 export async function saveProduct(input: ProductInput & { id?: number }) {
@@ -91,6 +126,7 @@ export async function saveProduct(input: ProductInput & { id?: number }) {
     description: input.description.trim(),
     category: input.category.trim(),
     imageUrl: (input.images?.[0] ?? input.imageUrl).trim(),
+    thumbnailUrl: await createProductThumbnail((input.images?.[0] ?? input.imageUrl).trim()),
     images: JSON.stringify(input.images?.length ? input.images : [input.imageUrl]),
     videoUrl: input.videoUrl?.trim() || null,
     price: input.price,

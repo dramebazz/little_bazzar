@@ -58,7 +58,7 @@ function CartDrawer({ onClose, startCheckout }: { onClose: () => void; startChec
   const placeOrder = trpc.shop.placeOrder.useMutation({
     onSuccess: result => {
       cart.clear();
-      void utils.shop.catalog.invalidate();
+      void Promise.all([utils.shop.catalog.invalidate(), utils.customer.dashboard.invalidate(), utils.shop.admin.orders.invalidate()]);
       toast.success(`Order ${result.orderNumber} placed successfully.`);
       setLocation("/account");
     },

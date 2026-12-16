@@ -17,10 +17,10 @@ export default function Home() {
   }, [search]);
   const products = trpc.shop.catalog.useInfiniteQuery(
     { search: debouncedSearch || undefined, category: category === "All" ? undefined : category, limit: 4 },
-    { getNextPageParam: lastPage => lastPage.nextCursor },
+    { getNextPageParam: lastPage => lastPage.nextCursor, refetchInterval: 15_000, refetchIntervalInBackground: false },
   );
   const productItems = products.data?.pages.flatMap(page => page.items);
-  const categoryQuery = trpc.shop.categories.useQuery(undefined, { staleTime: 300_000 });
+  const categoryQuery = trpc.shop.categories.useQuery(undefined, { staleTime: 60_000, refetchInterval: 60_000, refetchIntervalInBackground: false });
   const { add } = useCart();
   const [addedProductId, setAddedProductId] = useState<number | null>(null);
   const categories = useMemo(() => ["All", ...(categoryQuery.data ?? [])], [categoryQuery.data]);

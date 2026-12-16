@@ -43,6 +43,13 @@
       "when": 1796903369310,
       "tag": "0005_mixed_darwin",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "5",
+      "when": 1797413126349,
+      "tag": "0006_clear_captain_midlands",
+      "breakpoints": true
     }
   ]
 }

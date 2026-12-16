@@ -18,6 +18,7 @@ export const products = mysqlTable("products", {
   description: text("description").notNull(),
   category: varchar("category", { length: 120 }).notNull(),
   imageUrl: longtext("imageUrl").notNull(),
+  thumbnailUrl: longtext("thumbnailUrl"),
   images: longtext("images"),
   videoUrl: text("videoUrl"),
   price: int("price").notNull(),

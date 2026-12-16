@@ -1,10 +1,11 @@
 import { randomBytes } from "node:crypto";
 import { MongoClient, type Collection, type ClientSession, type Document } from "mongodb";
 import { TRPCError } from "@trpc/server";
-import type { CatalogProduct, CheckoutInput, OrderStatus, ProductInput } from "./shopTypes.js";
+import type { AdminProductSummary, CatalogProduct, CheckoutInput, OrderStatus, ProductInput } from "./shopTypes.js";
+import { createProductThumbnail } from "./shopImages.js";
 
 export type ProductRecord = {
-  id: number; publicId?: string; name: string; description: string; category: string; imageUrl: string;
+  id: number; publicId?: string; name: string; description: string; category: string; imageUrl: string; thumbnailUrl?: string;
   images?: string[]; videoUrl?: string | null;
   price: number; stock: number; options: string[]; colors?: string[]; isActive: boolean; createdAt: Date; updatedAt: Date;
 };
@@ -135,6 +136,16 @@ function productShape(doc: ProductDoc): ProductRecord {
 function cleanOptions(options: string[]) { return options.map(option => option.trim()).filter(Boolean); }
 function unavailable() { return new TRPCError({ code: "BAD_REQUEST", message: "A product in your bag is no longer available. Please refresh your bag." }); }
 
+async function ensureProductThumbnail(products: Collection<ProductDoc>, product: ProductDoc) {
+  if (product.thumbnailUrl) return product.thumbnailUrl;
+  const thumbnailUrl = await createProductThumbnail(product.imageUrl);
+  if (thumbnailUrl !== product.imageUrl) {
+    await products.updateOne({ id: product.id, thumbnailUrl: { $exists: false } }, { $set: { thumbnailUrl } });
+  }
+  product.thumbnailUrl = thumbnailUrl;
+  return thumbnailUrl;
+}
+
 export async function listCatalog(search?: string, category?: string, limit = 12, cursor = 0): Promise<{ items: CatalogProduct[]; nextCursor?: number }> {
   const client = await mongoClient();
   await ensurePublicIndexes(client);
@@ -142,21 +153,22 @@ export async function listCatalog(search?: string, category?: string, limit = 12
   const filter: Document = { isActive: true };
   if (category && category !== "All") filter.category = category;
   if (search) filter.name = { $regex: search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" };
-  const rows = await products.find(filter, { projection: { _id: 0, id: 1, publicId: 1, name: 1, category: 1, imageUrl: 1, price: 1, stock: 1, options: 1, colors: 1 } }).sort({ createdAt: -1 }).skip(cursor).limit(limit + 1).toArray();
+  const rows = await products.find(filter, { projection: { _id: 0, id: 1, publicId: 1, name: 1, category: 1, imageUrl: 1, thumbnailUrl: 1, price: 1, stock: 1, options: 1, colors: 1 } }).sort({ createdAt: -1 }).skip(cursor).limit(limit + 1).toArray();
   const hasMore = rows.length > limit;
   if (hasMore) rows.pop();
-  await Promise.all(rows.map(async row => {
-    if (row.publicId) return;
-    const publicId = createPublicId();
-    const result = await products.updateOne({ id: row.id, publicId: { $exists: false } }, { $set: { publicId } });
-    if (result.modifiedCount === 1) row.publicId = publicId;
-    else row.publicId = (await products.findOne({ id: row.id }, { projection: { publicId: 1 } }))?.publicId;
-  }));
-  const items: CatalogProduct[] = rows.map(row => ({
-    id: row.id, publicId: row.publicId, name: row.name, category: row.category,
-    imageUrl: row.imageUrl, price: row.price, stock: row.stock,
-    options: Array.isArray(row.options) ? row.options.filter((option): option is string => typeof option === "string") : [],
-    colors: Array.isArray(row.colors) ? row.colors.filter((color): color is string => typeof color === "string") : [],
+  const items: CatalogProduct[] = await Promise.all(rows.map(async row => {
+    if (!row.publicId) {
+      const publicId = createPublicId();
+      const result = await products.updateOne({ id: row.id, publicId: { $exists: false } }, { $set: { publicId } });
+      if (result.modifiedCount === 1) row.publicId = publicId;
+      else row.publicId = (await products.findOne({ id: row.id }, { projection: { publicId: 1 } }))?.publicId;
+    }
+    return {
+      id: row.id, publicId: row.publicId, name: row.name, category: row.category,
+      imageUrl: await ensureProductThumbnail(products, row), price: row.price, stock: row.stock,
+      options: Array.isArray(row.options) ? row.options.filter((option): option is string => typeof option === "string") : [],
+      colors: Array.isArray(row.colors) ? row.colors.filter((color): color is string => typeof color === "string") : [],
+    };
   }));
   return { items, nextCursor: hasMore ? cursor + limit : undefined };
 }
@@ -177,13 +189,29 @@ export async function findProductByPublicId(publicId: string) {
 export const findProduct = findProductByPublicId;
 export async function listAdminProducts() {
   const { products } = await collections();
-  const rows = await products.find({}).sort({ updatedAt: -1 }).toArray();
+  const rows = await products.find({}, { projection: { _id: 0, id: 1, publicId: 1, name: 1, category: 1, imageUrl: 1, thumbnailUrl: 1, price: 1, stock: 1, options: 1, colors: 1, isActive: 1 } }).sort({ updatedAt: -1 }).toArray();
   for (const row of rows) if (!row.publicId) {
     const publicId = createPublicId();
     await products.updateOne({ id: row.id, publicId: { $exists: false } }, { $set: { publicId } });
     row.publicId = publicId;
   }
-  return rows.map(productShape);
+  return Promise.all(rows.map(async row => ({
+    id: row.id,
+    publicId: row.publicId,
+    name: row.name,
+    category: row.category,
+    imageUrl: await ensureProductThumbnail(products, row),
+    price: row.price,
+    stock: row.stock,
+    options: row.options ?? [],
+    colors: row.colors ?? [],
+    isActive: row.isActive,
+  } satisfies AdminProductSummary)));
+}
+export async function findAdminProduct(id: number) {
+  const { products } = await collections();
+  const product = await products.findOne({ id });
+  return product ? productShape(product) : null;
 }
 export async function findCustomer(email: string) {
   const { customers } = await collections();
@@ -270,13 +298,17 @@ export async function listCustomerOrders(email: string) {
   if (allOrders.length === 0) return [];
   const allItems = await items.find({ orderId: { $in: allOrders.map(order => order.id) } }).toArray();
   const productIds = allItems.flatMap(item => item.productId === null ? [] : [item.productId]);
-  const productLinks = new Map((await products.find({ id: { $in: productIds } }).project({ id: 1, publicId: 1, imageUrl: 1, isActive: 1 }).toArray()).map(product => [product.id, product]));
+  const linkedProducts = await products.find({ id: { $in: productIds } })
+    .project({ id: 1, publicId: 1, imageUrl: 1, thumbnailUrl: 1, isActive: 1 })
+    .toArray();
+  await Promise.all(linkedProducts.map(product => ensureProductThumbnail(products, product as ProductDoc)));
+  const productLinks = new Map(linkedProducts.map(product => [product.id, product]));
   const grouped = new Map<number, CustomerOrderItem[]>();
   for (const item of allItems) {
     const product = item.productId === null ? undefined : productLinks.get(item.productId);
     grouped.set(item.orderId, [...(grouped.get(item.orderId) ?? []), {
       ...item,
-      imageUrl: product?.imageUrl ?? null,
+      imageUrl: product?.thumbnailUrl ?? product?.imageUrl ?? null,
       publicId: product?.publicId ?? null,
       isActive: product?.isActive ?? false,
     }]);
@@ -289,7 +321,7 @@ export async function saveProduct(input: ProductInput & { id?: number }) {
   const images = input.images?.length ? input.images : [input.imageUrl];
   const values = {
     name: input.name.trim(), description: input.description.trim(), category: input.category.trim(),
-    imageUrl: images[0]!.trim(), images: images.map(image => image.trim()), videoUrl: input.videoUrl?.trim() || null,
+    imageUrl: images[0]!.trim(), thumbnailUrl: await createProductThumbnail(images[0]!.trim()), images: images.map(image => image.trim()), videoUrl: input.videoUrl?.trim() || null,
     price: input.price, stock: input.stock, options: cleanOptions(input.options), colors: cleanOptions(input.colors ?? []), updatedAt: now,
   };
   if (input.id) {

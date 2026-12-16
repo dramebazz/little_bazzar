@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   saveProduct: vi.fn(),
+  findAdminProduct: vi.fn(),
   placeOrder: vi.fn(),
   updateOrderStatus: vi.fn(),
   deleteCancelledOrder: vi.fn(),
@@ -34,6 +35,7 @@ function caller(isAdmin = true, customerEmail: string | null = null) {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.saveProduct.mockResolvedValue({ success: true });
+  mocks.findAdminProduct.mockResolvedValue({ id: 8 });
   mocks.placeOrder.mockResolvedValue({ success: true });
   mocks.updateOrderStatus.mockResolvedValue({ success: true });
   mocks.deleteCancelledOrder.mockResolvedValue({ success: true });
@@ -84,6 +86,12 @@ describe("admin shop controls", () => {
     await expect(caller(false).admin.deleteOrder({ id: 12 })).rejects.toMatchObject({ code: "FORBIDDEN" });
     await caller().admin.deleteOrder({ id: 12 });
     expect(mocks.deleteCancelledOrder).toHaveBeenCalledWith(12);
+  });
+
+  it("keeps full product details restricted to authenticated admins", async () => {
+    await expect(caller(false).admin.product({ id: 8 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await caller().admin.product({ id: 8 });
+    expect(mocks.findAdminProduct).toHaveBeenCalledWith(8);
   });
 });
 

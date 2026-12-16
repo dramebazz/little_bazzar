@@ -23,6 +23,8 @@ export type CatalogProduct = {
   colors: string[];
 };
 
+export type AdminProductSummary = CatalogProduct & { isActive: boolean };
+
 export type CheckoutInput = {
   customerName: string;
   phone: string;
